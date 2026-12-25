@@ -277,62 +277,61 @@ func mountPreviewDialog(st *AppState) {
 					}
 				})
 
-				// Transport Controls
-				ui.Dynamic(func() {
-					dur := st.PreviewModalDuration.Get()
-					var posSec float64
-					playing := false
+				// Transport Controls: build buttons ONCE with reactive label closures so 250ms Position() ticks never tear down buttons mid-click.
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 					if player != nil {
-						playing = player.IsPlaying()
-						posSec = player.Position().Seconds()
-						if dur <= 0 {
-							dur = player.Duration().Seconds()
-						}
-					} else {
-						posSec = st.PreviewModalScrubSec.Get()
+						ui.PrimaryButton(func() string {
+							if player.IsPlaying() {
+								return "⏸"
+							}
+							return "▶"
+						}).OnClick(func() {
+							if player.Playing() {
+								player.Pause()
+							} else {
+								player.Play()
+							}
+						})
+						ui.Button("-5s").OnClick(func() {
+							st.SeekModalPlayer(player.Position().Seconds() - 5)
+						})
+						ui.Button("+5s").OnClick(func() {
+							st.SeekModalPlayer(player.Position().Seconds() + 5)
+						})
+						ui.Button(func() string {
+							if st.PreviewModalMuted.Get() {
+								return "🔇"
+							}
+							return "🔊"
+						}).OnClick(func() {
+							next := !st.PreviewModalMuted.Peek()
+							st.PreviewModalMuted.Set(next)
+							player.SetMuted(next)
+						})
+						ui.Button(func() string {
+							return fmt.Sprintf("%gx", st.PreviewModalRate.Get())
+						}).OnClick(func() {
+							st.CycleModalPreviewRate()
+						})
 					}
-					muted := st.PreviewModalMuted.Get()
-					rate := st.PreviewModalRate.Get()
-
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Spacer()
+					ui.Text(func() string {
+						dur := st.PreviewModalDuration.Get()
+						var posSec float64
 						if player != nil {
-							playLabel := "▶"
-							if playing {
-								playLabel = "⏸"
+							posSec = player.Position().Seconds()
+							if dur <= 0 {
+								dur = player.Duration().Seconds()
 							}
-							ui.PrimaryButton(playLabel).OnClick(func() {
-								if player.Playing() {
-									player.Pause()
-								} else {
-									player.Play()
-								}
-							})
-							ui.Button("-5s").OnClick(func() {
-								st.SeekModalPlayer(player.Position().Seconds() - 5)
-							})
-							ui.Button("+5s").OnClick(func() {
-								st.SeekModalPlayer(player.Position().Seconds() + 5)
-							})
-							muteIcon := "🔊"
-							if muted {
-								muteIcon = "🔇"
-							}
-							ui.Button(muteIcon).OnClick(func() {
-								next := !muted
-								st.PreviewModalMuted.Set(next)
-								player.SetMuted(next)
-							})
-							ui.Button(fmt.Sprintf("%gx", rate)).OnClick(func() {
-								st.CycleModalPreviewRate()
-							})
+						} else {
+							posSec = st.PreviewModalScrubSec.Get()
 						}
-						ui.Spacer()
-						ui.Text(fmt.Sprintf("%s / %s", FormatClipTimestamp(posSec), FormatClipTimestamp(dur))).Style(
-							s.Font("monospace"),
-							s.FontSize(11),
-							s.TextColor(s.Palette.TextMuted),
-						)
-					})
+						return fmt.Sprintf("%s / %s", FormatClipTimestamp(posSec), FormatClipTimestamp(dur))
+					}).Style(
+						s.Font("monospace"),
+						s.FontSize(11),
+						s.TextColor(s.Palette.TextMuted),
+					)
 				})
 			})
 		})
@@ -808,81 +807,86 @@ func renderClipWorkbench(st *AppState) {
 					})
 				}
 
-				// Unified single-row transport + In/Out markers
-				ui.Dynamic(func() {
-					dur := st.PreviewVideoDuration.Get()
-					var posSec float64
-					playing := false
+				// Unified single-row transport + In/Out markers: build buttons ONCE with reactive label closures (no teardown on 250ms Position ticks).
+				currentPos := func() float64 {
 					if player != nil {
-						playing = player.IsPlaying()
-						posSec = player.Position().Seconds()
-						if dur <= 0 {
-							dur = player.Duration().Seconds()
-						}
-					} else {
-						posSec = st.PreviewScrubSec.Get()
+						return player.Position().Seconds()
 					}
-					muted := st.PreviewMuted.Get()
-					rate := st.PreviewRate.Get()
+					return st.PreviewScrubSec.Peek()
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
+					if player != nil {
+						ui.PrimaryButton(func() string {
+							if player.IsPlaying() {
+								return "⏸"
+							}
+							return "▶"
+						}).OnClick(func() {
+							if player.Playing() {
+								player.Pause()
+							} else {
+								player.Play()
+							}
+						})
+						ui.Button("-1s").OnClick(func() {
+							st.SeekPreviewPlayer(player.Position().Seconds() - 1)
+						})
+						ui.Button("+1s").OnClick(func() {
+							st.SeekPreviewPlayer(player.Position().Seconds() + 1)
+						})
+						ui.Button(func() string {
+							if st.PreviewMuted.Get() {
+								return "🔇"
+							}
+							return "🔊"
+						}).OnClick(func() {
+							next := !st.PreviewMuted.Peek()
+							st.PreviewMuted.Set(next)
+							player.SetMuted(next)
+						})
+						ui.Button(func() string {
+							return fmt.Sprintf("%gx", st.PreviewRate.Get())
+						}).OnClick(func() {
+							st.CyclePreviewRate()
+						})
+					}
 
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
+					ui.Text(func() string {
+						dur := st.PreviewVideoDuration.Get()
+						var posSec float64
 						if player != nil {
-							playLabel := "▶"
-							if playing {
-								playLabel = "⏸"
+							posSec = player.Position().Seconds()
+							if dur <= 0 {
+								dur = player.Duration().Seconds()
 							}
-							ui.PrimaryButton(playLabel).OnClick(func() {
-								if player.Playing() {
-									player.Pause()
-								} else {
-									player.Play()
-								}
-							})
-							ui.Button("-1s").OnClick(func() {
-								st.SeekPreviewPlayer(player.Position().Seconds() - 1)
-							})
-							ui.Button("+1s").OnClick(func() {
-								st.SeekPreviewPlayer(player.Position().Seconds() + 1)
-							})
-							muteIcon := "🔊"
-							if muted {
-								muteIcon = "🔇"
-							}
-							ui.Button(muteIcon).OnClick(func() {
-								next := !muted
-								st.PreviewMuted.Set(next)
-								player.SetMuted(next)
-							})
-							ui.Button(fmt.Sprintf("%gx", rate)).OnClick(func() {
-								st.CyclePreviewRate()
-							})
+						} else {
+							posSec = st.PreviewScrubSec.Get()
 						}
+						return fmt.Sprintf("%s / %s", FormatClipTimestamp(posSec), FormatClipTimestamp(dur))
+					}).Style(
+						s.Font("monospace"),
+						s.FontSize(11),
+						s.TextColor(s.Palette.TextMuted),
+					)
+					ui.Spacer()
 
-						ui.Text(fmt.Sprintf("%s / %s", FormatClipTimestamp(posSec), FormatClipTimestamp(dur))).Style(
-							s.Font("monospace"),
-							s.FontSize(11),
-							s.TextColor(s.Palette.TextMuted),
-						)
-						ui.Spacer()
-
-						ui.Button(st.T("入点", "In")).OnClick(func() {
-							st.SetClipInPoint(posSec)
+					ui.Button(st.T("入点", "In")).OnClick(func() {
+						st.SetClipInPoint(currentPos())
+					})
+					ui.Button(st.T("出点", "Out")).OnClick(func() {
+						st.SetClipOutPoint(currentPos())
+					})
+					if player != nil {
+						ui.Button(st.T("试播", "Play Range")).OnClick(func() {
+							st.PreviewPlaySelectedRange()
 						})
-						ui.Button(st.T("出点", "Out")).OnClick(func() {
-							st.SetClipOutPoint(posSec)
-						})
-						if player != nil {
-							ui.Button(st.T("试播", "Play Range")).OnClick(func() {
-								st.PreviewPlaySelectedRange()
-							})
+					}
+					ui.Button(st.T("重置", "Reset")).OnClick(func() {
+						if dur := st.PreviewVideoDuration.Peek(); dur > 0 {
+							st.ClipRangeStartSec.Set(0)
+							st.ClipRangeEndSec.Set(dur)
+							st.SyncClipRangeToText(0, dur)
 						}
-						ui.Button(st.T("重置", "Reset")).OnClick(func() {
-							if dur > 0 {
-								st.ClipRangeStartSec.Set(0)
-								st.ClipRangeEndSec.Set(dur)
-								st.SyncClipRangeToText(0, dur)
-							}
-						})
 					})
 				})
 

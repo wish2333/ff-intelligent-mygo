@@ -11,3 +11,4 @@
 | [003](003-macos-iconutil-sandbox-fallback.md) | macOS 打包脚本在无 PIL / 沙盒临时目录下 `iconutil` 失败 | `scripts/build-macos-app.sh` | 纯 Go 标准库生成 PNG + `sips` + 纯 Go ICNS 容器回退 |
 | [004](004-builtin-preset-id-contract.md) | 内置预设 ID 变更引发 CLI、文档与测试契约断裂 | `internal/preset/`, `internal/cli/` | 保留全部 8 个 `builtin-*` 稳定 ID，只允许优化参数与说明或新增 ID |
 | [005](005-video-effect-seek-loop.md) | 视频预览在 `ui.Effect` 中读取 `player.Position()` 导致 1 秒循环跳回 | `internal/uiapp/video_preview.go` | 双向播放头/滑块同步必须使用 `ui.Watch`（非追踪回调），禁止在 `ui.Effect` 中交叉读写 |
+| [006](006-dynamic-button-teardown-on-tick.md) | 高频 Signal 包裹播放器按钮导致播放中 50–70% 点击失灵 | `internal/uiapp/video_preview.go` | 交互按钮禁止放在高频 `ui.Dynamic` 中，改用 `ui.Button(func() string)` 与局部 `ui.Text(func() string)` |
