@@ -36,11 +36,11 @@ func renderCustomCommandPage(st *AppState) {
 				ui.PrimaryButton(st.T("加入自定义命令队列", "Enqueue Custom Task")).OnClick(func() {
 					inPath := strings.TrimSpace(st.CustomInputPath.Get())
 					if inPath == "" {
-						st.ToastMsg.Set(st.T("请先选择输入文件", "Please select an input file first"))
+						st.NotifyError(st.T("请先选择输入文件", "Please select an input file first"))
 						return
 					}
 					if strings.TrimSpace(st.CustomRawArgs.Get()) == "" {
-						st.ToastMsg.Set(st.T("请输入 FFmpeg 参数", "Please enter FFmpeg arguments"))
+						st.NotifyError(st.T("请输入 FFmpeg 参数", "Please enter FFmpeg arguments"))
 						return
 					}
 					cfg := buildCustomConfig(st)
@@ -49,7 +49,7 @@ func renderCustomCommandPage(st *AppState) {
 				ui.Button(st.T("探测该文件信息", "Inspect Input File")).OnClick(func() {
 					inPath := strings.TrimSpace(st.CustomInputPath.Get())
 					if inPath == "" {
-						st.ToastMsg.Set(st.T("请先选择输入文件", "Please select an input file first"))
+						st.NotifyError(st.T("请先选择输入文件", "Please select an input file first"))
 						return
 					}
 					st.InspectFile(inPath)

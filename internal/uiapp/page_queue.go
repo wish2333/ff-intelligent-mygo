@@ -28,15 +28,15 @@ func renderQueuePage(st *AppState) {
 			})
 			ui.Button(st.T("全部开始", "Start All")).OnClick(func() {
 				n := st.Manager.StartAllPending(st.CurrentConfig())
-				st.ToastMsg.Set(fmt.Sprintf(st.T("已启动 %d 个等待任务", "Started %d pending tasks"), n))
+				st.Notify(fmt.Sprintf(st.T("已启动 %d 个等待任务", "Started %d pending tasks"), n))
 			})
 			ui.Button(st.T("全部停止", "Stop All")).OnClick(func() {
 				st.Manager.StopAll()
-				st.ToastMsg.Set(st.T("已停止所有运行中任务", "Stopped all running tasks"))
+				st.Notify(st.T("已停止所有运行中任务", "Stopped all running tasks"))
 			})
 			ui.Button(st.T("清理已完成", "Clear Done")).OnClick(func() {
 				n := st.Manager.ClearCompleted()
-				st.ToastMsg.Set(fmt.Sprintf(st.T("已清理 %d 个终态任务", "Cleared %d finished tasks"), n))
+				st.Notify(fmt.Sprintf(st.T("已清理 %d 个终态任务", "Cleared %d finished tasks"), n))
 			})
 		})
 
@@ -240,9 +240,10 @@ func renderQueuePage(st *AppState) {
 				})
 			})
 
-		// Inline Task Log Panel
+		// Inline Task Log Panel (tracks LogRevision so log streaming does not rebuild task cards)
 		ui.Dynamic(func() {
 			_ = st.Revision.Get()
+			_ = st.LogRevision.Get()
 			logID := st.LogTaskID.Get()
 			if logID == "" {
 				return
@@ -455,31 +456,35 @@ func renderTaskRow(st *AppState, task *model.Task, idx, total int) {
 			})
 		}
 
-		// Running / Paused live progress bar with ETA & elapsed/total time
+		// Running / Paused live progress bar isolated to per-task signal (no full-queue rebuild on progress ticks)
 		if task.State == model.StateRunning || task.State == model.StatePaused {
-			frac := task.Progress.Percent / 100.0
-			if frac < 0 {
-				frac = 0
-			}
-			if frac > 1 {
-				frac = 1
-			}
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-				ui.ProgressBar(frac).Style(s.Grow(1))
-				info := fmt.Sprintf("%.1f%%", task.Progress.Percent)
-				if task.Progress.TotalSeconds > 0 {
-					info += fmt.Sprintf(" (%s/%s)", formatShortTime(task.Progress.CurrentSeconds), formatShortTime(task.Progress.TotalSeconds))
+			progSig := st.TaskProgressSignal(task.ID, task.Progress)
+			ui.Dynamic(func() {
+				p := progSig.Get()
+				frac := p.Percent / 100.0
+				if frac < 0 {
+					frac = 0
 				}
-				if task.Progress.Speed != "" {
-					info += " · " + strings.TrimSuffix(task.Progress.Speed, "x") + "x"
+				if frac > 1 {
+					frac = 1
 				}
-				if task.Progress.FPS != "" {
-					info += " · " + task.Progress.FPS + "fps"
-				}
-				if task.Progress.EstimatedRemaining != "" {
-					info += st.T(" · 剩余 ", " · ETA ") + task.Progress.EstimatedRemaining
-				}
-				ui.Text(info).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+					ui.ProgressBar(frac).Style(s.Grow(1))
+					info := fmt.Sprintf("%.1f%%", p.Percent)
+					if p.TotalSeconds > 0 {
+						info += fmt.Sprintf(" (%s/%s)", formatShortTime(p.CurrentSeconds), formatShortTime(p.TotalSeconds))
+					}
+					if p.Speed != "" {
+						info += " · " + strings.TrimSuffix(p.Speed, "x") + "x"
+					}
+					if p.FPS != "" {
+						info += " · " + p.FPS + "fps"
+					}
+					if p.EstimatedRemaining != "" {
+						info += st.T(" · 剩余 ", " · ETA ") + p.EstimatedRemaining
+					}
+					ui.Text(info).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				})
 			})
 		}
 

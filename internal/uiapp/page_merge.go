@@ -28,7 +28,7 @@ func renderMergePage(st *AppState) {
 					cur := append([]string(nil), st.MergeFiles.Get()...)
 					cur = append(cur, files...)
 					st.MergeFiles.Set(cur)
-					st.ToastMsg.Set(fmt.Sprintf(st.T("已添加 %d 个合并片段", "Added %d clips to merge list"), len(files)))
+					st.Notify(fmt.Sprintf(st.T("已添加 %d 个合并片段", "Added %d clips to merge list"), len(files)))
 				}
 			}).
 			Children(func() {
@@ -132,7 +132,7 @@ func renderMergePage(st *AppState) {
 				ui.PrimaryButton(st.T("加入合并任务队列", "Enqueue Merge Task")).OnClick(func() {
 					files := st.MergeFiles.Get()
 					if len(files) < 2 && strings.TrimSpace(st.MergeIntroPath.Get()) == "" && strings.TrimSpace(st.MergeOutroPath.Get()) == "" {
-						st.ToastMsg.Set(st.T("请至少添加 2 个视频文件", "Please add at least 2 video files"))
+						st.NotifyError(st.T("请至少添加 2 个视频文件", "Please add at least 2 video files"))
 						return
 					}
 					cfg := buildMergeConfig(st)

@@ -32,163 +32,278 @@ func presetComboGroups(st *AppState, items []model.Preset) []ComboGroup {
 }
 
 func renderConfigPage(st *AppState) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
-		pageHeader(
-			st.T("命令配置", "Command Config"),
-			st.T("所有参数均支持自由输入与分组联想筛选；内置硬件编码感知、参数冲突防护与实时命令校验。", "All parameters support free-text entry and grouped autocomplete with HW awareness, conflict guards, and live validation."),
-		)
-
-		// Sub-tab bar + Grouped Preset Manager
-		ui.Column().Style(cardStyle()).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Dynamic(func() {
-					cur := st.ConfigTab.Get()
-					tabs := []struct {
-						id    string
-						label string
-					}{
-						{"transcode", st.T("转码参数", "Transcode")},
-						{"filters", st.T("滤镜与画幅", "Filters")},
-						{"clip", st.T("视频裁剪", "Clip")},
-						{"tools", st.T("目标体积与试压", "Size & Preview")},
-					}
-					ui.Row().Style(s.Gap(6)).Children(func() {
-						for _, tb := range tabs {
-							t := tb
-							bg := colNeutralBg
-							fg := colNeutralText
-							if cur == t.id {
-								bg = s.Palette.Selection
-								fg = s.Palette.Accent
-							}
-							ui.ButtonBase().Style(
-								s.PaddingX(14),
-								s.PaddingY(7),
-								s.Radius(8),
-								s.Cursor(s.CursorPointer),
-								s.Background(bg),
-							).OnClick(func() {
-								st.ConfigTab.Set(t.id)
-							}).Children(func() {
-								ui.Text(t.label).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(fg))
-							})
+	leftPane := func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(24), s.Gap(14)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
+						pageHeader(
+							st.T("命令配置", "Command Config"),
+							st.T("所有参数均支持自由输入与分组联想筛选；内置硬件编码感知、参数冲突防护与右侧固定命令校验。", "All parameters support free-text entry and grouped autocomplete with a pinned live command preview."),
+						)
+					})
+					ui.Dynamic(func() {
+						hidden := st.ConfigPreviewHidden.Get()
+						label := st.T("收起命令预览", "Hide Preview")
+						if hidden {
+							label = st.T("展开命令预览", "Show Preview")
 						}
+						ui.Button(label).OnClick(func() {
+							st.ConfigPreviewHidden.Set(!hidden)
+						})
 					})
 				})
 
-				ui.Spacer()
-
-				ui.Dynamic(func() {
-					_ = st.PresetRevision.Get()
-					presets, _ := preset.List()
-					selID := st.SelectedPreset.Get()
-					var activePreset *model.Preset
-					for i := range presets {
-						if presets[i].ID == selID {
-							activePreset = &presets[i]
-							break
+				// Sub-tab bar + Grouped Preset Manager (stacked cleanly so split pane never clips controls)
+				ui.Column().Style(cardStyle()).Children(func() {
+					ui.Dynamic(func() {
+						cur := st.ConfigTab.Get()
+						tabs := []struct {
+							id    string
+							label string
+						}{
+							{"transcode", st.T("转码参数", "Transcode")},
+							{"filters", st.T("滤镜与画幅", "Filters")},
+							{"clip", st.T("视频裁剪", "Clip")},
+							{"tools", st.T("目标体积与试压", "Size & Preview")},
 						}
-					}
+						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+							for _, tb := range tabs {
+								t := tb
+								bg := colNeutralBg
+								fg := colNeutralText
+								if cur == t.id {
+									bg = s.Palette.Selection
+									fg = s.Palette.Accent
+								}
+								ui.ButtonBase().Style(
+									s.PaddingX(12),
+									s.PaddingY(6),
+									s.Radius(8),
+									s.Cursor(s.CursorPointer),
+									s.Background(bg),
+								).OnClick(func() {
+									st.ConfigTab.Set(t.id)
+								}).Children(func() {
+									ui.Text(t.label).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(fg))
+								})
+							}
+						})
+					})
 
-					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-						ui.Box().Style(s.Width(250)).Children(func() {
-							GroupedCombo(st.SelectedPreset, presetComboGroups(st, presets), GroupedComboOptions{
-								Placeholder: st.T("选择或搜索预设…", "Select or search preset..."),
-								OnSelect: func(id string) {
-									st.ApplyPreset(id)
-								},
-								EmptyHint: st.T("未匹配到预设名称", "No matching preset"),
+					ui.Dynamic(func() {
+						_ = st.PresetRevision.Get()
+						presets, _ := preset.List()
+						selID := st.SelectedPreset.Get()
+						var activePreset *model.Preset
+						for i := range presets {
+							if presets[i].ID == selID {
+								activePreset = &presets[i]
+								break
+							}
+						}
+
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+							ui.Text(st.T("预设", "Preset")).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
+							ui.Box().Style(s.Width(240)).Children(func() {
+								GroupedCombo(st.SelectedPreset, presetComboGroups(st, presets), GroupedComboOptions{
+									Placeholder: st.T("选择或搜索预设…", "Select or search preset..."),
+									OnSelect: func(id string) {
+										st.ApplyPreset(id)
+									},
+									EmptyHint: st.T("未匹配到预设名称", "No matching preset"),
+								})
 							})
+							ui.Button(st.T("保存当前为预设", "Save Preset")).OnClick(func() {
+								st.ShowSavePreset.Update(func(v bool) bool { return !v })
+							})
+							if activePreset != nil && !activePreset.IsDefault {
+								if st.ConfirmDeletePreset.Get() {
+									ui.Button(st.T("确认删除", "Confirm Delete")).OnClick(func() {
+										st.DeleteSelectedPreset()
+									})
+									ui.Button(st.T("取消", "Cancel")).OnClick(func() {
+										st.ConfirmDeletePreset.Set(false)
+									})
+								} else {
+									ui.Button(st.T("删除预设", "Delete")).OnClick(func() {
+										st.ConfirmDeletePreset.Set(true)
+									})
+								}
+							}
 						})
-						ui.Button(st.T("保存当前为预设", "Save Preset")).OnClick(func() {
-							st.ShowSavePreset.Update(func(v bool) bool { return !v })
-						})
-						if activePreset != nil && !activePreset.IsDefault {
-							if st.ConfirmDeletePreset.Get() {
-								ui.Button(st.T("确认删除", "Confirm Delete")).OnClick(func() {
-									st.DeleteSelectedPreset()
+					})
+
+					// Active preset description + Inline Save Preset drawer
+					ui.Dynamic(func() {
+						_ = st.PresetRevision.Get()
+						selID := st.SelectedPreset.Get()
+						if p, err := preset.Get(selID); err == nil && p.Description != "" {
+							ui.Text(st.T("当前预设说明：", "Preset note: ") + p.Name + " — " + p.Description).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+						}
+						if st.ShowSavePreset.Get() {
+							ui.Row().Style(
+								s.Width(s.Fill),
+								s.Align(s.Center),
+								s.Gap(8),
+								s.Padding(10),
+								s.Radius(8),
+								s.Background(colNeutralBg),
+							).Children(func() {
+								ui.TextInput(st.NewPresetName).Placeholder(st.T("新预设名称（如：B站 1080p60）", "Preset name...")).Style(s.Width(200))
+								ui.TextInput(st.NewPresetDesc).Placeholder(st.T("简短说明（可选）", "Short description (optional)")).Style(s.Grow(1))
+								ui.PrimaryButton(st.T("确认保存", "Save")).OnClick(func() {
+									st.SaveCurrentPreset()
 								})
 								ui.Button(st.T("取消", "Cancel")).OnClick(func() {
-									st.ConfirmDeletePreset.Set(false)
+									st.ShowSavePreset.Set(false)
 								})
-							} else {
-								ui.Button(st.T("删除预设", "Delete")).OnClick(func() {
-									st.ConfirmDeletePreset.Set(true)
-								})
-							}
+							})
 						}
 					})
 				})
+
+				// Active sub-tab form
+				ui.DynamicOn(func() string { return st.ConfigTab.Get() }, func(tab string) {
+					switch tab {
+					case "filters":
+						renderFiltersTab(st)
+					case "clip":
+						renderClipTab(st)
+					case "tools":
+						renderToolsTab(st)
+					default:
+						renderTranscodeTab(st)
+					}
+				})
+			})
+		})
+	}
+
+	rightPane := func() {
+		renderPinnedCommandInspector(st)
+	}
+
+	ui.Split(st.ConfigSplitWidth, leftPane, rightPane).
+		Second().
+		Reset(320).
+		Limits(ui.SplitLimits{FirstMin: 460, SecondMin: 260, SecondMax: 520}).
+		Collapsed(st.ConfigPreviewHidden).
+		Label(st.T("调整命令预览面板宽度", "Resize command preview pane")).
+		Style(s.Width(s.Fill), s.Height(s.Fill))
+}
+
+// renderPinnedCommandInspector renders the persistent right-side split pane with live FFmpeg command,
+// conflict validation status, active summary pills, and quick actions.
+func renderPinnedCommandInspector(st *AppState) {
+	ui.ScrollView().Style(
+		s.Width(s.Fill),
+		s.Height(s.Fill),
+		s.Background(colSidebarBg),
+	).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(18), s.Gap(12)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(st.T("实时命令与规则校验", "Live Command Inspector")).Style(s.Grow(1), s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+				ui.Button(st.T("收起", "Hide")).OnClick(func() {
+					st.ConfigPreviewHidden.Set(true)
+				})
 			})
 
-			// Active preset description + Inline Save Preset drawer
 			ui.Dynamic(func() {
-				_ = st.PresetRevision.Get()
-				selID := st.SelectedPreset.Get()
-				if p, err := preset.Get(selID); err == nil && p.Description != "" {
-					ui.Text(st.T("当前预设说明：", "Preset note: ") + p.Name + " — " + p.Description).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				cfg := st.CurrentConfig()
+				val := ffmpeg.ValidateConfigDetailed(cfg, ffmpeg.ValidationContext{PreviewMode: true})
+				ffBin, _ := ffmpeg.ResolveBinary("ffmpeg", st.FFmpegPath.Get())
+				res, err := ffmpeg.BuildCommandWithDuration(ffBin, "input.mp4", "", cfg, 0, true)
+
+				errMsg := ""
+				cmdText := ""
+				if err != nil {
+					errMsg = err.Error()
+				} else {
+					cmdText = res.Command
 				}
-				if st.ShowSavePreset.Get() {
-					ui.Row().Style(
-						s.Width(s.Fill),
-						s.Align(s.Center),
-						s.Gap(8),
-						s.Padding(10),
-						s.Radius(8),
-						s.Background(colNeutralBg),
-					).Children(func() {
-						ui.TextInput(st.NewPresetName).Placeholder(st.T("新预设名称（如：B站 1080p60）", "Preset name...")).Style(s.Width(220))
-						ui.TextInput(st.NewPresetDesc).Placeholder(st.T("简短说明（可选）", "Short description (optional)")).Style(s.Grow(1))
-						ui.PrimaryButton(st.T("确认保存", "Save")).OnClick(func() {
-							st.SaveCurrentPreset()
+
+				ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+					// Active config summary badges
+					var chips []string
+					if vc := cfg.Transcode.VideoCodec; vc != "" {
+						chips = append(chips, "V:"+vc)
+					}
+					if ac := cfg.Transcode.AudioCodec; ac != "" {
+						chips = append(chips, "A:"+ac)
+					}
+					if cfg.Transcode.QualityMode != "" && cfg.Transcode.QualityValue > 0 {
+						chips = append(chips, strings.ToUpper(cfg.Transcode.QualityMode)+" "+st.QualityValue.Get())
+					} else if cfg.Transcode.VideoBitrate != "" {
+						chips = append(chips, cfg.Transcode.VideoBitrate)
+					}
+					if ext := cfg.Transcode.OutputExtension; ext != "" {
+						chips = append(chips, ext)
+					}
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+						for _, ch := range chips {
+							ui.Box().Style(s.PaddingX(8), s.PaddingY(2), s.Radius(999), s.Background(colNeutralBg)).Children(func() {
+								ui.Text(ch).Style(s.Font("monospace"), s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(colNeutralText))
+							})
+						}
+					})
+
+					// Validation status banner
+					switch {
+					case errMsg != "":
+						ui.Box().Style(s.Width(s.Fill), s.Padding(10), s.Radius(8), s.Background(colDangerBg)).Children(func() {
+							ui.Text(st.T("参数冲突：", "Conflict: ") + errMsg).Style(s.FontSize(11), s.TextColor(colDangerText))
 						})
-						ui.Button(st.T("取消", "Cancel")).OnClick(func() {
-							st.ShowSavePreset.Set(false)
+					case len(val.Warnings) > 0:
+						ui.Column().Style(s.Width(s.Fill), s.Padding(10), s.Gap(4), s.Radius(8), s.Background(colWarnBg)).Children(func() {
+							ui.Text(st.T("规则提示", "Validation Notes")).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(colWarnText))
+							for _, w := range val.Warnings {
+								ui.Text("• " + w.Message).Style(s.FontSize(11), s.TextColor(colWarnText))
+							}
+						})
+					default:
+						ui.Box().Style(s.Width(s.Fill), s.PaddingX(10), s.PaddingY(6), s.Radius(8), s.Background(colSuccessBg)).Children(func() {
+							ui.Text(st.T("✓ 参数校验通过，无冲突", "✓ Parameters valid, no conflicts")).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(colSuccessText))
+						})
+					}
+
+					// Live monospace FFmpeg command block
+					if cmdText != "" && errMsg == "" {
+						ui.Box().Style(
+							s.Width(s.Fill),
+							s.Padding(12),
+							s.Radius(8),
+							s.BorderWidth(1),
+							s.BorderStyle(s.Solid),
+							s.BorderColor(s.Palette.Border),
+							s.Background(colCodeBg),
+						).Children(func() {
+							ui.Text(cmdText).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Text))
+						})
+					}
+
+					// Quick actions pinned right under the command
+					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true)).Children(func() {
+						if cmdText != "" && errMsg == "" {
+							ui.PrimaryButton(st.T("复制命令", "Copy Command")).OnClick(func() {
+								st.CopyText(cmdText, st.T("已复制命令到剪贴板", "Command copied to clipboard"))
+							})
+						}
+						if st.PreviewRunning.Get() {
+							ui.Button(st.T("试压中…", "Previewing...")).Disabled(true)
+						} else {
+							ui.Button(st.T("试压 15s", "15s Preview")).OnClick(func() {
+								st.RunPreviewClip("")
+							})
+						}
+						ui.Button(st.T("去队列运行", "Go to Queue")).OnClick(func() {
+							st.Page.Set("queue")
 						})
 					})
-				}
+
+					ui.Text(st.T("提示：可拖动左侧分割线调整预览面板宽度，双击分割线重置。", "Tip: drag the divider to resize this pane; double-click to reset.")).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+				})
 			})
-		})
-
-		// Active sub-tab form
-		ui.DynamicOn(func() string { return st.ConfigTab.Get() }, func(tab string) {
-			switch tab {
-			case "filters":
-				renderFiltersTab(st)
-			case "clip":
-				renderClipTab(st)
-			case "tools":
-				renderToolsTab(st)
-			default:
-				renderTranscodeTab(st)
-			}
-		})
-
-		// Live FFmpeg Command Preview + Copy + Validation
-		ui.Dynamic(func() {
-			cfg := st.CurrentConfig()
-			val := ffmpeg.ValidateConfigDetailed(cfg, ffmpeg.ValidationContext{PreviewMode: true})
-			ffBin, _ := ffmpeg.ResolveBinary("ffmpeg", st.FFmpegPath.Get())
-			res, err := ffmpeg.BuildCommandWithDuration(ffBin, "input.mp4", "", cfg, 0, true)
-
-			errMsg := ""
-			cmdText := ""
-			if err != nil {
-				errMsg = err.Error()
-			} else {
-				cmdText = res.Command
-			}
-			var warnMsgs []string
-			for _, w := range val.Warnings {
-				warnMsgs = append(warnMsgs, w.Message)
-			}
-			commandPreviewCard(
-				st,
-				st.T("实时 FFmpeg 命令预览与规则校验", "Live FFmpeg Command Preview & Validation"),
-				cmdText,
-				errMsg,
-				strings.Join(warnMsgs, " | "),
-			)
 		})
 	})
 }

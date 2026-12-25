@@ -21,23 +21,31 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/command"
 )
 
 // AppState holds reactive signals shared across all 7 native UI pages.
 type AppState struct {
 	// Navigation & Global
-	Page            *ui.Signal[string] // "queue" | "config" | "avsmix" | "merge" | "custom" | "autocut" | "settings"
-	ConfigTab       *ui.Signal[string] // "transcode" | "filters" | "clip"
-	Language        *ui.Signal[string] // "zh-CN" | "en-US"
-	Theme           *ui.Signal[string] // "system" | "light" | "dark"
-	ToastMsg        *ui.Signal[string]
-	Revision        *ui.Signal[int]
-	LogTaskID       *ui.Signal[string]
-	DragHover       *ui.Signal[bool]
-	KeepAwakeActive *ui.Signal[bool]
-	QueueFilter     *ui.Signal[string] // "all" | "pending" | "running" | "completed" | "failed"
-	QueueSearch     *ui.Signal[string]
-	SelectedTaskIDs *ui.Signal[[]string]
+	Page                *ui.Signal[string] // "queue" | "config" | "avsmix" | "merge" | "custom" | "autocut" | "settings"
+	ConfigTab           *ui.Signal[string] // "transcode" | "filters" | "clip" | "tools"
+	ConfigSplitWidth    *ui.Signal[float32]
+	ConfigPreviewHidden *ui.Signal[bool]
+	CmdPalette          *command.State
+	Language            *ui.Signal[string] // "zh-CN" | "en-US"
+	Theme               *ui.Signal[string] // "system" | "light" | "dark"
+	Revision            *ui.Signal[int]
+	LogRevision         *ui.Signal[int]
+	LogTaskID           *ui.Signal[string]
+	DragHover           *ui.Signal[bool]
+	KeepAwakeActive     *ui.Signal[bool]
+	QueueFilter         *ui.Signal[string] // "all" | "pending" | "running" | "completed" | "failed"
+	QueueSearch         *ui.Signal[string]
+	SelectedTaskIDs     *ui.Signal[[]string]
+
+	// Fine-grained per-task progress signals (isolated from global Revision)
+	progressMu      sync.Mutex
+	progressSignals map[string]*ui.Signal[model.TaskProgress]
 
 	// Runtime handles (main-thread marshaling & native desktop integration)
 	nativeRuntime    bool
@@ -180,16 +188,20 @@ func NewAppState() *AppState {
 	st := &AppState{
 		Page:                ui.NewSignal("queue"),
 		ConfigTab:           ui.NewSignal("transcode"),
+		ConfigSplitWidth:    ui.NewSignal[float32](320),
+		ConfigPreviewHidden: ui.NewSignal(false),
+		CmdPalette:          command.NewState(),
 		Language:            ui.NewSignal(lang),
 		Theme:               ui.NewSignal(theme),
-		ToastMsg:            ui.NewSignal(""),
 		Revision:            ui.NewSignal(0),
+		LogRevision:         ui.NewSignal(0),
 		LogTaskID:           ui.NewSignal(""),
 		DragHover:           ui.NewSignal(false),
 		KeepAwakeActive:     ui.NewSignal(false),
 		QueueFilter:         ui.NewSignal("all"),
 		QueueSearch:         ui.NewSignal(""),
 		SelectedTaskIDs:     ui.NewSignalFunc([]string{}, slices.Equal[[]string]),
+		progressSignals:     make(map[string]*ui.Signal[model.TaskProgress]),
 		uiCtx:               ui.Current(),
 		Queue:               q,
 		FFmpegPath:          ui.NewSignal(settings.FFmpegPath),
@@ -286,6 +298,18 @@ func NewAppState() *AppState {
 			st.Bump()
 		})
 	})
+	st.Manager.SetProgressHook(func(taskID string, p model.TaskProgress) {
+		st.PostUI(func() {
+			st.UpdateTaskProgress(taskID, p)
+		})
+	})
+	st.Manager.SetLogHook(func(taskID string) {
+		st.PostUI(func() {
+			if st.LogTaskID.Peek() == taskID {
+				st.LogRevision.Update(func(v int) int { return v + 1 })
+			}
+		})
+	})
 	st.Manager.SetActiveChangeHook(func(running, completed, failed int) {
 		st.PostUI(func() {
 			st.handleActiveChange(running, completed, failed)
@@ -361,7 +385,7 @@ func (s *AppState) CopyText(text, toast string) {
 		mygo.Clipboard.WriteText(text)
 	}
 	if toast != "" {
-		s.ToastMsg.Set(toast)
+		s.Notify(toast)
 	}
 }
 
@@ -375,7 +399,7 @@ func (s *AppState) OpenOutputFile(path string) {
 			_ = mygo.Shell.OpenPath(path)
 		}()
 	}
-	s.ToastMsg.Set(s.T("已调用系统默认程序打开", "Opened with default app"))
+	s.Notify(s.T("已调用系统默认程序打开", "Opened with default app"))
 }
 
 // RevealOutputFile highlights a finished media file in Finder / Explorer.
@@ -388,7 +412,7 @@ func (s *AppState) RevealOutputFile(path string) {
 			mygo.Shell.ShowItemInFolder(path)
 		}()
 	}
-	s.ToastMsg.Set(s.T("已在文件夹中定位输出文件", "Revealed output file in folder"))
+	s.Notify(s.T("已在文件夹中定位输出文件", "Revealed output file in folder"))
 }
 
 // handleActiveChange manages Power.KeepAwake and completion system notifications on the UI thread.
@@ -422,8 +446,77 @@ notifyCheck:
 	}
 }
 
-// Bump triggers reactive re-render of queue/status views. Must be called on the UI thread.
+// Notify displays a native MyGo toast message.
+func (s *AppState) Notify(msg string) {
+	if msg == "" || s.uiCtx == nil {
+		return
+	}
+	s.uiCtx.Toast(msg)
+}
+
+// NotifyError displays a native MyGo danger-styled toast message.
+func (s *AppState) NotifyError(msg string) {
+	if msg == "" || s.uiCtx == nil {
+		return
+	}
+	s.uiCtx.AddToast(ui.Toast{Title: msg, Type: "error"})
+}
+
+// NotifyAction displays a native MyGo toast message with an action button.
+func (s *AppState) NotifyAction(msg, actionLabel string, fn func()) {
+	if msg == "" || s.uiCtx == nil {
+		return
+	}
+	s.uiCtx.ToastAction(msg, actionLabel, fn)
+}
+
+// TaskProgressSignal returns (or lazily creates) the isolated progress signal for taskID.
+// Must be called on the UI thread.
+func (s *AppState) TaskProgressSignal(taskID string, initial model.TaskProgress) *ui.Signal[model.TaskProgress] {
+	s.progressMu.Lock()
+	defer s.progressMu.Unlock()
+	if sig, ok := s.progressSignals[taskID]; ok {
+		return sig
+	}
+	sig := ui.NewSignal(initial)
+	s.progressSignals[taskID] = sig
+	return sig
+}
+
+// UpdateTaskProgress updates only the target task's progress signal without bumping global Revision.
+// Must be called on the UI thread.
+func (s *AppState) UpdateTaskProgress(taskID string, p model.TaskProgress) {
+	s.progressMu.Lock()
+	sig, ok := s.progressSignals[taskID]
+	if !ok {
+		sig = ui.NewSignal(p)
+		s.progressSignals[taskID] = sig
+		s.progressMu.Unlock()
+		return
+	}
+	s.progressMu.Unlock()
+	sig.Set(p)
+}
+
+// PruneProgressSignals removes progress signals for tasks no longer in the queue.
+func (s *AppState) PruneProgressSignals() {
+	active := make(map[string]struct{})
+	for _, t := range s.Queue.List() {
+		active[t.ID] = struct{}{}
+	}
+	s.progressMu.Lock()
+	for id := range s.progressSignals {
+		if _, ok := active[id]; !ok {
+			delete(s.progressSignals, id)
+		}
+	}
+	s.progressMu.Unlock()
+}
+
+// Bump triggers reactive re-render of queue/status views on structural or state-transition changes.
+// Must be called on the UI thread.
 func (s *AppState) Bump() {
+	s.PruneProgressSignals()
 	s.Revision.Update(func(v int) int { return v + 1 })
 }
 
@@ -588,7 +681,7 @@ func (s *AppState) EnableQuickRemux() {
 	s.AudioCodec.Set("copy")
 	s.OnVideoCodecChange("copy")
 	s.OnAudioCodecChange("copy")
-	s.ToastMsg.Set(s.T("已切换为无损换封装模式 (-c:v copy -c:a copy)", "Switched to lossless Remux mode (-c copy)"))
+	s.Notify(s.T("已切换为无损换封装模式 (-c:v copy -c:a copy)", "Switched to lossless Remux mode (-c copy)"))
 }
 
 // ApplyPreset loads a preset's TaskConfig into the active UI signals.
@@ -621,14 +714,14 @@ func (s *AppState) ApplyPreset(id string) {
 	if tc.OutputExtension != "" {
 		s.OutputExtension.Set(tc.OutputExtension)
 	}
-	s.ToastMsg.Set(s.T("已应用预设: ", "Applied preset: ") + p.Name)
+	s.Notify(s.T("已应用预设: ", "Applied preset: ") + p.Name)
 }
 
 // SaveCurrentPreset persists the current Transcode/Filter/Clip config as a custom user preset.
 func (s *AppState) SaveCurrentPreset() {
 	name := strings.TrimSpace(s.NewPresetName.Get())
 	if name == "" {
-		s.ToastMsg.Set(s.T("请输入预设名称", "Please enter a preset name"))
+		s.Notify(s.T("请输入预设名称", "Please enter a preset name"))
 		return
 	}
 	id := fmt.Sprintf("custom-%d", time.Now().UnixMilli())
@@ -640,7 +733,7 @@ func (s *AppState) SaveCurrentPreset() {
 		IsDefault:   false,
 	}
 	if err := preset.Save(p); err != nil {
-		s.ToastMsg.Set(s.T("保存预设失败: ", "Failed to save preset: ") + err.Error())
+		s.Notify(s.T("保存预设失败: ", "Failed to save preset: ") + err.Error())
 		return
 	}
 	s.SelectedPreset.Set(id)
@@ -648,28 +741,28 @@ func (s *AppState) SaveCurrentPreset() {
 	s.NewPresetDesc.Set("")
 	s.ShowSavePreset.Set(false)
 	s.PresetRevision.Update(func(v int) int { return v + 1 })
-	s.ToastMsg.Set(s.T("已保存自定义预设: ", "Saved custom preset: ") + name)
+	s.Notify(s.T("已保存自定义预设: ", "Saved custom preset: ") + name)
 }
 
 // DeleteSelectedPreset deletes the currently selected custom preset (protects built-ins).
 func (s *AppState) DeleteSelectedPreset() {
 	id := s.SelectedPreset.Get()
 	if err := preset.Delete(id); err != nil {
-		s.ToastMsg.Set(s.T("无法删除预设: ", "Cannot delete preset: ") + err.Error())
+		s.Notify(s.T("无法删除预设: ", "Cannot delete preset: ") + err.Error())
 		s.ConfirmDeletePreset.Set(false)
 		return
 	}
 	s.ConfirmDeletePreset.Set(false)
 	s.SelectedPreset.Set("builtin-h264-balanced")
 	s.PresetRevision.Update(func(v int) int { return v + 1 })
-	s.ToastMsg.Set(s.T("已删除自定义预设", "Deleted custom preset"))
+	s.Notify(s.T("已删除自定义预设", "Deleted custom preset"))
 }
 
 // CalculateTargetBitrate computes recommended video bitrate from TargetSizeMB and duration.
 func (s *AppState) CalculateTargetBitrate() {
 	mb, err := strconv.ParseFloat(strings.TrimSpace(s.TargetSizeMB.Get()), 64)
 	if err != nil || mb <= 0 {
-		s.ToastMsg.Set(s.T("请输入有效的目标体积 (MB)", "Enter a valid target size in MB"))
+		s.Notify(s.T("请输入有效的目标体积 (MB)", "Enter a valid target size in MB"))
 		return
 	}
 	dur, err := strconv.ParseFloat(strings.TrimSpace(s.CalcDurationSec.Get()), 64)
@@ -684,7 +777,7 @@ func (s *AppState) CalculateTargetBitrate() {
 		}
 	}
 	if dur <= 0 {
-		s.ToastMsg.Set(s.T("请输入视频时长（秒）或先导入文件到队列", "Enter duration (seconds) or import a file first"))
+		s.Notify(s.T("请输入视频时长（秒）或先导入文件到队列", "Enter duration (seconds) or import a file first"))
 		return
 	}
 
@@ -722,7 +815,7 @@ func (s *AppState) ApplyCalculatedBitrate() {
 	s.VideoBitrate.Set(val)
 	s.QualityMode.Set("")
 	s.QualityValue.Set("")
-	s.ToastMsg.Set(s.T("已应用反算视频码率: ", "Applied calculated video bitrate: ") + val)
+	s.Notify(s.T("已应用反算视频码率: ", "Applied calculated video bitrate: ") + val)
 }
 
 func parseBitrateKbps(raw string) float64 {
@@ -759,13 +852,13 @@ func (s *AppState) RunPreviewClip(samplePath string) {
 		}
 	}
 	if strings.TrimSpace(samplePath) == "" {
-		s.ToastMsg.Set(s.T("请先导入至少一个媒体文件或手动选择试压样本", "Import a media file or pick a sample file first"))
+		s.Notify(s.T("请先导入至少一个媒体文件或手动选择试压样本", "Import a media file or pick a sample file first"))
 		return
 	}
 
 	ffBin, _ := ffmpeg.ResolveBinary("ffmpeg", s.FFmpegPath.Get())
 	if ffBin == "" {
-		s.ToastMsg.Set(s.T("未找到 FFmpeg 可执行文件", "FFmpeg binary not found"))
+		s.Notify(s.T("未找到 FFmpeg 可执行文件", "FFmpeg binary not found"))
 		return
 	}
 
@@ -787,12 +880,12 @@ func (s *AppState) RunPreviewClip(samplePath string) {
 	outPath := filepath.Join(os.TempDir(), fmt.Sprintf("ff-intelligent-preview-%d%s", time.Now().Unix(), ext))
 	build, buildErr := ffmpeg.BuildCommandWithDuration(ffBin, samplePath, outPath, cfg, 0, false)
 	if buildErr != nil {
-		s.ToastMsg.Set(s.T("试压配置校验失败: ", "Preview validation failed: ") + buildErr.Error())
+		s.Notify(s.T("试压配置校验失败: ", "Preview validation failed: ") + buildErr.Error())
 		return
 	}
 
 	s.PreviewRunning.Set(true)
-	s.ToastMsg.Set(s.T("正在后台试压 15 秒样片…", "Encoding 15s preview sample..."))
+	s.Notify(s.T("正在后台试压 15 秒样片…", "Encoding 15s preview sample..."))
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -801,12 +894,12 @@ func (s *AppState) RunPreviewClip(samplePath string) {
 		s.PostUI(func() {
 			s.PreviewRunning.Set(false)
 			if runErr != nil {
-				s.ToastMsg.Set(s.T("15 秒试压失败: ", "15s preview failed: ") + runErr.Error())
+				s.Notify(s.T("15 秒试压失败: ", "15s preview failed: ") + runErr.Error())
 				return
 			}
 			s.PreviewLastPath.Set(outPath)
 			s.OpenOutputFile(outPath)
-			s.ToastMsg.Set(s.T("15 秒试压完成，已打开样片", "15s preview ready and opened"))
+			s.Notify(s.T("15 秒试压完成，已打开样片", "15s preview ready and opened"))
 		})
 	}()
 }
@@ -847,7 +940,7 @@ func (s *AppState) InspectFile(path string) {
 			if det.Summary.DurationSeconds > 0 {
 				s.CalcDurationSec.Set(fmt.Sprintf("%.1f", det.Summary.DurationSeconds))
 			}
-			s.ToastMsg.Set(s.T("已完成媒体流探测", "Media probe completed"))
+			s.Notify(s.T("已完成媒体流探测", "Media probe completed"))
 		})
 	}()
 }
@@ -886,7 +979,7 @@ func (s *AppState) BatchStartSelected() {
 		}
 	}
 	s.ClearTaskSelection()
-	s.ToastMsg.Set(fmt.Sprintf(s.T("已启动 %d 个选中任务", "Started %d selected tasks"), started))
+	s.Notify(fmt.Sprintf(s.T("已启动 %d 个选中任务", "Started %d selected tasks"), started))
 }
 
 // BatchApplyConfigSelected updates the pending TaskConfig of all selected pending tasks.
@@ -901,7 +994,7 @@ func (s *AppState) BatchApplyConfigSelected() {
 		}
 	}
 	s.Bump()
-	s.ToastMsg.Set(fmt.Sprintf(s.T("已将当前配置套用到 %d 个等待任务", "Applied config to %d pending tasks"), updated))
+	s.Notify(fmt.Sprintf(s.T("已将当前配置套用到 %d 个等待任务", "Applied config to %d pending tasks"), updated))
 }
 
 // BatchRemoveSelected removes all selected non-running tasks.
@@ -917,7 +1010,7 @@ func (s *AppState) BatchRemoveSelected() {
 	}
 	s.ClearTaskSelection()
 	s.Bump()
-	s.ToastMsg.Set(fmt.Sprintf(s.T("已移除 %d 个选中任务", "Removed %d selected tasks"), removed))
+	s.Notify(fmt.Sprintf(s.T("已移除 %d 个选中任务", "Removed %d selected tasks"), removed))
 }
 
 // CurrentConfig assembles a TaskConfig snapshot from all active transcode/filter/clip signals.
@@ -1031,7 +1124,7 @@ func (s *AppState) AddFiles(files []string) {
 		}
 	}
 	if added > 0 {
-		s.ToastMsg.Set(fmt.Sprintf(s.T("已导入 %d 个文件到队列", "Imported %d files into queue"), added))
+		s.Notify(fmt.Sprintf(s.T("已导入 %d 个文件到队列", "Imported %d files into queue"), added))
 	}
 	s.Bump()
 }
@@ -1039,7 +1132,7 @@ func (s *AppState) AddFiles(files []string) {
 // EnqueueSpecialTask enqueues a Merge / AvsMix / CustomCommand / AutoCut task and switches to the queue page.
 func (s *AppState) EnqueueSpecialTask(filePath string, cfg model.TaskConfig, taskType string, toast string) {
 	s.Queue.AddTyped(filePath, cfg, taskType)
-	s.ToastMsg.Set(toast)
+	s.Notify(toast)
 	s.Page.Set("queue")
 	s.Bump()
 }
@@ -1084,10 +1177,10 @@ func (s *AppState) SaveSettings() error {
 		Language:         s.Language.Get(),
 	}
 	if err := config.Save(settings); err != nil {
-		s.ToastMsg.Set("保存失败: " + err.Error())
+		s.Notify("保存失败: " + err.Error())
 		return err
 	}
 	s.RefreshDoctor()
-	s.ToastMsg.Set(s.T("设置已保存到 settings.json", "Settings saved to settings.json"))
+	s.Notify(s.T("设置已保存到 settings.json", "Settings saved to settings.json"))
 	return nil
 }

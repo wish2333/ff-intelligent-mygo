@@ -29,6 +29,8 @@ type activeProc struct {
 type Manager struct {
 	q              *queue.Queue
 	onChange       func()
+	onProgress     func(taskID string, p model.TaskProgress)
+	onLog          func(taskID string)
 	onActiveChange func(running int, completed int, failed int)
 
 	mu         sync.Mutex
@@ -52,6 +54,20 @@ func NewManager(q *queue.Queue, maxWorkers int, onChange func()) *Manager {
 	}
 }
 
+// SetProgressHook registers a fine-grained callback fired on task progress ticks without triggering a full queue rebuild.
+func (m *Manager) SetProgressHook(fn func(taskID string, p model.TaskProgress)) {
+	m.mu.Lock()
+	m.onProgress = fn
+	m.mu.Unlock()
+}
+
+// SetLogHook registers a callback fired when a task appends a new log line.
+func (m *Manager) SetLogHook(fn func(taskID string)) {
+	m.mu.Lock()
+	m.onLog = fn
+	m.mu.Unlock()
+}
+
 // SetActiveChangeHook registers a callback fired whenever the number of running tasks changes.
 func (m *Manager) SetActiveChangeHook(fn func(running int, completed int, failed int)) {
 	m.mu.Lock()
@@ -63,6 +79,28 @@ func (m *Manager) notify() {
 	if m.onChange != nil {
 		m.onChange()
 	}
+}
+
+func (m *Manager) notifyProgress(taskID string, p model.TaskProgress) {
+	m.mu.Lock()
+	hook := m.onProgress
+	m.mu.Unlock()
+	if hook != nil {
+		hook(taskID, p)
+		return
+	}
+	m.notify()
+}
+
+func (m *Manager) notifyLog(taskID string) {
+	m.mu.Lock()
+	hook := m.onLog
+	m.mu.Unlock()
+	if hook != nil {
+		hook(taskID)
+		return
+	}
+	m.notify()
 }
 
 func (m *Manager) notifyActive(delta int) {
@@ -357,16 +395,17 @@ func (m *Manager) executeAutoEditorTask(task *model.Task) {
 				continue
 			}
 			if seg.Type == "progress" {
-				task.SetProgress(model.TaskProgress{
+				p := model.TaskProgress{
 					Percent:            seg.Progress,
 					CurrentSeconds:     seg.Current,
 					TotalSeconds:       seg.Total,
 					EstimatedRemaining: fmt.Sprintf("%.0fs", seg.ETASeconds),
-				})
-				m.notify()
+				}
+				task.SetProgress(p)
+				m.notifyProgress(task.ID, p)
 			} else if seg.Message != "" {
 				task.AppendLog(seg.Message)
-				m.notify()
+				m.notifyLog(task.ID)
 			}
 		}
 	}()
@@ -496,7 +535,9 @@ func (m *Manager) executeFFmpegTask(task *model.Task) {
 			task.AppendLog(line)
 			if p, ok := ParseProgressLine(line, totalSec); ok {
 				task.SetProgress(p)
-				m.notify()
+				m.notifyProgress(task.ID, p)
+			} else {
+				m.notifyLog(task.ID)
 			}
 		}
 	}()

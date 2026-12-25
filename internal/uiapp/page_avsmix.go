@@ -43,7 +43,7 @@ func renderAvsMixPage(st *AppState) {
 				ui.PrimaryButton(st.T("加入混流任务队列", "Enqueue AvsMix Task")).OnClick(func() {
 					video := strings.TrimSpace(st.AvsVideoPath.Get())
 					if video == "" {
-						st.ToastMsg.Set(st.T("请先选择主视频文件", "Please select a primary video file first"))
+						st.NotifyError(st.T("请先选择主视频文件", "Please select a primary video file first"))
 						return
 					}
 					cfg := buildAvsMixConfig(st)

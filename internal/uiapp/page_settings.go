@@ -18,7 +18,7 @@ func renderSettingsPage(st *AppState) {
 				ui.Text(st.T("外部工具路径与环境检测", "External Binaries & Environment")).Style(s.Grow(1), s.FontSize(15), s.FontWeight(s.Semibold))
 				ui.Button(st.T("重新检测", "Re-check")).OnClick(func() {
 					st.RefreshDoctor()
-					st.ToastMsg.Set(st.T("已完成环境重新检测", "Environment check refreshed"))
+					st.Notify(st.T("已完成环境重新检测", "Environment check refreshed"))
 				})
 			})
 			ui.Box().Style(

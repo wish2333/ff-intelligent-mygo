@@ -75,7 +75,7 @@ func renderAutoCutPage(st *AppState) {
 				ui.PrimaryButton(st.T("加入自动剪辑队列", "Enqueue Auto-Cut Task")).OnClick(func() {
 					inPath := strings.TrimSpace(st.ACInputPath.Get())
 					if inPath == "" {
-						st.ToastMsg.Set(st.T("请先选择输入音视频文件", "Please select an input media file first"))
+						st.NotifyError(st.T("请先选择输入音视频文件", "Please select an input media file first"))
 						return
 					}
 					params := st.CurrentAutoEditorParams()

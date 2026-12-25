@@ -14,8 +14,8 @@ func Run() error {
 		var win *mygo.Window
 		win = mygo.NewWindow(mygo.WindowOptions{
 			Title:  "FF Intelligent",
-			Width:  1220,
-			Height: 780,
+			Width:  1280,
+			Height: 800,
 			Content: ui.View(func() {
 				st := NewAppState()
 				st.nativeRuntime = true
@@ -43,6 +43,14 @@ type navItem struct {
 }
 
 func renderShell(st *AppState) {
+	// Native bottom-right toast stack (auto-dismiss, hover-pause, stacked)
+	ui.ToastViewport(func(v ui.Element) {
+		v.Style(s.Position(s.Absolute), s.Right(20), s.Bottom(20), s.Align(s.End))
+	})
+
+	// Global Cmd+K / Ctrl+K command palette
+	mountCommandPalette(st)
+
 	primaryNav := []navItem{
 		{id: "queue", zh: "任务队列", en: "Task Queue", icon: icoQueue},
 		{id: "config", zh: "命令配置", en: "Command Config", icon: icoSliders},
@@ -78,7 +86,7 @@ func renderShell(st *AppState) {
 			})
 			ui.Divider()
 
-			// Primary navigation items with active pill & live count badges
+			// Primary navigation items with active pill & live count badges (only rebuilds on structural Revision, not progress ticks)
 			ui.Dynamic(func() {
 				activePage := st.Page.Get()
 				_ = st.Language.Get()
@@ -121,8 +129,8 @@ func renderShell(st *AppState) {
 		})
 
 		// Right Main Content Area
-		ui.Column().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
-			// Top Status Strip (pinned, clean single-line status + KeepAwake + Toast)
+		ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
+			// Top Status Strip (pinned: Doctor summary + KeepAwake + Cmd+K trigger)
 			ui.Row().Style(
 				s.Width(s.Fill),
 				s.PaddingX(24),
@@ -134,7 +142,7 @@ func renderShell(st *AppState) {
 				s.BorderStyle(s.Solid),
 				s.BorderColor(s.Palette.Border),
 			).Children(func() {
-				ui.Text(st.DoctorSummary).Style(s.Grow(1), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				ui.Text(st.DoctorSummary).Style(s.Grow(1), s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 				ui.Dynamic(func() {
 					if st.KeepAwakeActive.Get() {
 						ui.Box().Style(s.PaddingX(8), s.PaddingY(2), s.Radius(999), s.Background(colInfoBg)).Children(func() {
@@ -143,38 +151,58 @@ func renderShell(st *AppState) {
 					}
 				})
 				ui.Dynamic(func() {
-					msg := st.ToastMsg.Get()
-					if msg == "" {
-						return
+					_ = st.Language.Get()
+					shortcut := ui.ShortcutText(ui.Cmd, ui.KeyK)
+					if shortcut == "" {
+						shortcut = "⌘K"
 					}
-					ui.Box().Style(s.PaddingX(10), s.PaddingY(3), s.Radius(999), s.Background(colSuccessBg)).Children(func() {
-						ui.Text(msg).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(colSuccessText))
+					ui.ButtonBase().Style(
+						s.PaddingX(10),
+						s.PaddingY(4),
+						s.Radius(8),
+						s.BorderWidth(1),
+						s.BorderStyle(s.Solid),
+						s.BorderColor(s.Palette.Border),
+						s.Background(colNeutralBg),
+						s.Hover(s.Background(s.Palette.SurfaceHover)),
+						s.Cursor(s.CursorPointer),
+					).OnClick(func() {
+						st.CmdPalette.Open.Set(true)
+					}).Children(func() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+							ui.Text(st.T("命令面板", "Commands")).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
+							ui.Text(shortcut).Style(s.Font("monospace"), s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+						})
 					})
 				})
 			})
 
-			// Scrollable page body
-			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(24), s.Gap(16)).Children(func() {
-					ui.Dynamic(func() {
-						page := st.Page.Get()
-						_ = st.Language.Get()
-						switch page {
-						case "config":
-							renderConfigPage(st)
-						case "avsmix":
-							renderAvsMixPage(st)
-						case "merge":
-							renderMergePage(st)
-						case "custom":
-							renderCustomCommandPage(st)
-						case "autocut":
-							renderAutoCutPage(st)
-						case "settings":
-							renderSettingsPage(st)
-						default:
-							renderQueuePage(st)
-						}
+			// Page Host: Command Config owns full height for ui.Split; other pages scroll cleanly
+			ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+				ui.Dynamic(func() {
+					page := st.Page.Get()
+					_ = st.Language.Get()
+					if page == "config" {
+						renderConfigPage(st)
+						return
+					}
+					ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(24), s.Gap(16)).Children(func() {
+							switch page {
+							case "avsmix":
+								renderAvsMixPage(st)
+							case "merge":
+								renderMergePage(st)
+							case "custom":
+								renderCustomCommandPage(st)
+							case "autocut":
+								renderAutoCutPage(st)
+							case "settings":
+								renderSettingsPage(st)
+							default:
+								renderQueuePage(st)
+							}
+						})
 					})
 				})
 			})

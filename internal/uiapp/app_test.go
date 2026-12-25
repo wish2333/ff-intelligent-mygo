@@ -250,3 +250,81 @@ func TestP0P1P2UXFeatures(t *testing.T) {
 		t.Fatalf("expected multi-select batch strip '已选 1 项', got: %s", joined)
 	}
 }
+
+func TestBatch1NativeOptimizations(t *testing.T) {
+	var st *AppState
+	tt := ui.NewTester(func() {
+		st = NewAppState()
+		st.ApplyTheme(st.Theme.Get())
+		renderShell(st)
+	}, 1280, 800)
+
+	// 1. Per-task progress Signal isolation: updating progress must NOT bump global Revision
+	st.PostUI(func() {
+		st.AddFiles([]string{"/tmp/progress_iso.mp4"})
+		tasks := st.Queue.List()
+		task := tasks[len(tasks)-1]
+		_, _ = task.Transition(model.StateRunning)
+		st.Bump()
+	})
+	tt.Frame()
+
+	revBefore := st.Revision.Peek()
+	tasks := st.Queue.List()
+	taskID := tasks[len(tasks)-1].ID
+	st.PostUI(func() {
+		st.UpdateTaskProgress(taskID, model.TaskProgress{
+			Percent:            65,
+			CurrentSeconds:     39,
+			TotalSeconds:       60,
+			Speed:              "2.4x",
+			EstimatedRemaining: "8s",
+		})
+	})
+	tt.Frame()
+
+	if revAfter := st.Revision.Peek(); revAfter != revBefore {
+		t.Fatalf("expected UpdateTaskProgress not to bump global Revision (before=%d, after=%d)", revBefore, revAfter)
+	}
+	joined := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(joined, "65.0%") || !strings.Contains(joined, "剩余 8s") {
+		t.Fatalf("expected isolated progress bar to render 65.0%% and ETA 8s, got: %s", joined)
+	}
+
+	// 2. Command Config pinned ui.Split preview pane + collapse/expand + native ui.Toast
+	if err := tt.Click("命令配置"); err != nil {
+		t.Fatalf("click 命令配置 failed: %v", err)
+	}
+	if !tt.HasText("实时命令与规则校验") {
+		t.Fatalf("expected pinned right-side split command inspector on Command Config page")
+	}
+	if err := tt.Click("收起命令预览"); err != nil {
+		t.Fatalf("click 收起命令预览 failed: %v", err)
+	}
+	if !st.ConfigPreviewHidden.Peek() {
+		t.Fatalf("expected ConfigPreviewHidden to be true after collapse")
+	}
+	if err := tt.Click("展开命令预览"); err != nil {
+		t.Fatalf("click 展开命令预览 failed: %v", err)
+	}
+	if st.ConfigPreviewHidden.Peek() {
+		t.Fatalf("expected ConfigPreviewHidden to be false after expand")
+	}
+
+	// 3. Global Cmd+K Command Palette opens, filters, and executes actions
+	tt.Key(ui.Cmd, ui.KeyK)
+	tt.Frame()
+	if !st.CmdPalette.Open.Peek() {
+		t.Fatalf("expected Cmd+K shortcut to open Command Palette")
+	}
+	tt.Type("remux")
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if st.CmdPalette.Open.Peek() {
+		t.Fatalf("expected Enter to close Command Palette")
+	}
+	if st.VideoCodec.Peek() != "copy" || st.AudioCodec.Peek() != "copy" {
+		t.Fatalf("expected Remux command from palette to set copy/copy, got %s/%s", st.VideoCodec.Peek(), st.AudioCodec.Peek())
+	}
+}
