@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"ff-intelligent-mygo/internal/model"
@@ -11,14 +12,29 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type queueRowItem struct {
+	Task     *model.Task
+	Index    int
+	Total    int
+	Selected bool
+	Rev      int
+}
+
 func renderQueuePage(st *AppState) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+	// Cmd+F / Ctrl+F opens FindBar when the task log drawer is open
+	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+		if st.LogTaskID.Peek() != "" {
+			st.LogFindOpen.Set(true)
+		}
+	})
+
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(14)).Children(func() {
 		// Page Header + Quick Actions Toolbar
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
 				pageHeader(
 					st.T("任务队列", "Task Queue"),
-					st.T("批量管理转码、混流、合并与自动剪辑任务，支持拖放导入、队列重排、多选批处理与断点暂停。", "Manage batch tasks with native drop, reordering, multi-select actions, and pause/resume."),
+					st.T("虚拟滚动大队列 + 拖拽重排、拖放导入、多选批处理、断点暂停与可搜索完整日志。", "Virtualized queue with drag-to-reorder, native file drop, batch actions, pause/resume, and searchable logs."),
 				)
 			})
 			ui.PrimaryButton(st.T("添加文件", "Add Files")).OnClick(func() {
@@ -131,9 +147,9 @@ func renderQueuePage(st *AppState) {
 			})
 		})
 
-		// Native Drop Zone + Task List
-		ui.Box().
-			Style(s.Width(s.Fill)).
+		// Native Drop Zone + Virtualized Reorderable Task List (fills remaining viewport height)
+		ui.Column().
+			Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(8)).
 			OnFileDragOver(func(over bool) {
 				st.DragHover.Set(over)
 			}).
@@ -144,15 +160,66 @@ func renderQueuePage(st *AppState) {
 				}
 			}).
 			Children(func() {
+				// Compact drop hint bar when drag is hovering over a non-empty queue
 				ui.Dynamic(func() {
 					_ = st.Revision.Get()
+					if st.DragHover.Get() && len(st.Queue.List()) > 0 {
+						ui.Box().Style(
+							s.Width(s.Fill),
+							s.Padding(12),
+							s.Radius(10),
+							s.BorderWidth(1),
+							s.BorderStyle(s.Dashed),
+							s.BorderColor(s.Palette.Accent),
+							s.Background(colDropHoverBg),
+						).Children(func() {
+							ui.Text(st.T("松开鼠标以将拖入文件追加到队列", "Release to append dropped files to queue")).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(colInfoText))
+						})
+					}
+				})
+
+				visibleItems := ui.NewMemoFunc(func() []queueRowItem {
+					rev := st.Revision.Get()
 					_ = st.SelectedTaskIDs.Get()
-					over := st.DragHover.Get()
 					filter := st.QueueFilter.Get()
 					query := strings.ToLower(strings.TrimSpace(st.QueueSearch.Get()))
 					allTasks := st.Queue.List()
+					var visible []*model.Task
+					for _, t := range allTasks {
+						if filter == "pending" && t.State != model.StatePending {
+							continue
+						}
+						if filter == "running" && t.State != model.StateRunning && t.State != model.StatePaused {
+							continue
+						}
+						if filter == "completed" && t.State != model.StateCompleted {
+							continue
+						}
+						if filter == "failed" && t.State != model.StateFailed {
+							continue
+						}
+						if query != "" && !strings.Contains(strings.ToLower(t.FileName), query) && !strings.Contains(strings.ToLower(t.FilePath), query) {
+							continue
+						}
+						visible = append(visible, t)
+					}
+					out := make([]queueRowItem, len(visible))
+					for i, t := range visible {
+						out[i] = queueRowItem{
+							Task:     t,
+							Index:    i,
+							Total:    len(visible),
+							Selected: st.IsTaskSelected(t.ID),
+							Rev:      rev,
+						}
+					}
+					return out
+				}, slices.Equal[[]queueRowItem])
 
-					// Empty queue teaches the workflow directly
+				ui.Dynamic(func() {
+					_ = st.Revision.Get()
+					over := st.DragHover.Get()
+					allTasks := st.Queue.List()
 					if len(allTasks) == 0 {
 						bg := colDropBg
 						borderCol := s.Palette.BorderStrong
@@ -188,91 +255,80 @@ func renderQueuePage(st *AppState) {
 						return
 					}
 
-					// Filter tasks
-					var visible []*model.Task
-					for _, t := range allTasks {
-						if filter == "pending" && t.State != model.StatePending {
-							continue
-						}
-						if filter == "running" && t.State != model.StateRunning && t.State != model.StatePaused {
-							continue
-						}
-						if filter == "completed" && t.State != model.StateCompleted {
-							continue
-						}
-						if filter == "failed" && t.State != model.StateFailed {
-							continue
-						}
-						if query != "" && !strings.Contains(strings.ToLower(t.FileName), query) && !strings.Contains(strings.ToLower(t.FilePath), query) {
-							continue
-						}
-						visible = append(visible, t)
+					if len(visibleItems.Get()) == 0 {
+						ui.Column().Style(cardStyle()).Children(func() {
+							ui.Text(st.T("当前筛选条件下暂无匹配任务。", "No tasks match the current filter.")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+						})
+						return
 					}
 
-					ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-						// Compact drop hint bar when drag is hovering over a non-empty queue
-						if over {
-							ui.Box().Style(
-								s.Width(s.Fill),
-								s.Padding(12),
-								s.Radius(10),
-								s.BorderWidth(1),
-								s.BorderStyle(s.Dashed),
-								s.BorderColor(s.Palette.Accent),
-								s.Background(colDropHoverBg),
-							).Children(func() {
-								ui.Text(st.T("松开鼠标以将拖入文件追加到队列", "Release to append dropped files to queue")).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(colInfoText))
-							})
-						}
-
-						if len(visible) == 0 {
-							ui.Column().Style(cardStyle()).Children(func() {
-								ui.Text(st.T("当前筛选条件下暂无匹配任务。", "No tasks match the current filter.")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-							})
-							return
-						}
-
-						for i, t := range visible {
-							task := t
-							renderTaskRow(st, task, i, len(visible))
-						}
-					})
+					ui.List(visibleItems, func(it queueRowItem) string { return it.Task.ID }, func(it queueRowItem, _ ui.ListRow) {
+						renderTaskRow(st, it.Task, it.Index, it.Total, it.Selected)
+					}).
+						EstimatedRowHeight(104).
+						Reorder(func(rows []int, to int) {
+							cur := visibleItems.Peek()
+							ids := make([]string, len(cur))
+							for i, it := range cur {
+								ids[i] = it.Task.ID
+							}
+							moved := ui.MoveItems(ids, rows, to)
+							if st.Queue.ReorderByIDs(moved) {
+								st.Bump()
+							}
+						}).
+						RowStyle(s.PaddingBottom(10)).
+						Label(st.T("任务队列列表（支持拖拽重排）", "Task Queue List (drag to reorder)")).
+						Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
 				})
 			})
 
-		// Inline Task Log Panel (tracks LogRevision so log streaming does not rebuild task cards)
+		// Searchable Full Task Log Drawer (FindBar + TextHighlight)
 		ui.Dynamic(func() {
-			_ = st.Revision.Get()
-			_ = st.LogRevision.Get()
 			logID := st.LogTaskID.Get()
 			if logID == "" {
 				return
 			}
-			task, ok := st.Queue.Get(logID)
-			if !ok {
-				return
-			}
-			lines := task.LogLines
-			if len(lines) > 24 {
-				lines = lines[len(lines)-24:]
-			}
-			logBody := strings.Join(lines, "\n")
-			if logBody == "" {
-				logBody = st.T("暂无日志输出", "No log output yet")
+			hl := &ui.TextHighlight{
+				Terms: func() []string {
+					q := strings.TrimSpace(st.LogFindQuery.Get())
+					if q == "" {
+						return nil
+					}
+					return []string{q}
+				},
+				Current: func() int { return st.LogFindMatch.Get() },
 			}
 
 			ui.Column().Style(cardStyle()).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Text(fmt.Sprintf(st.T("任务日志 · %s", "Task Log · %s"), task.FileName)).Style(s.Grow(1), s.FontSize(13), s.FontWeight(s.Semibold))
+					ui.Dynamic(func() {
+						_ = st.Revision.Get()
+						name := logID
+						if t, ok := st.Queue.Get(logID); ok {
+							name = t.FileName
+						}
+						ui.Text(fmt.Sprintf(st.T("任务日志 · %s", "Task Log · %s"), name)).Style(s.Grow(1), s.FontSize(13), s.FontWeight(s.Semibold))
+					})
+					ui.Button(st.T("搜索日志", "Find")).OnClick(func() {
+						st.LogFindOpen.Update(func(v bool) bool { return !v })
+					})
 					ui.Button(st.T("复制日志", "Copy Log")).OnClick(func() {
-						st.CopyText(logBody, st.T("已复制任务日志", "Task log copied"))
+						if t, ok := st.Queue.Get(logID); ok {
+							st.CopyText(strings.Join(t.LogLines, "\n"), st.T("已复制任务日志", "Task log copied"))
+						}
 					})
 					ui.Button(st.T("关闭日志", "Close")).OnClick(func() {
+						st.LogFindOpen.Set(false)
 						st.LogTaskID.Set("")
 					})
 				})
-				ui.Box().Style(
+
+				ui.FindBar(st.LogFindOpen, st.LogFindQuery, hl.Count, st.LogFindMatch)
+
+				ui.ScrollView().Style(
 					s.Width(s.Fill),
+					s.Height(200),
 					s.Padding(12),
 					s.Radius(8),
 					s.BorderWidth(1),
@@ -280,15 +336,30 @@ func renderQueuePage(st *AppState) {
 					s.BorderColor(s.Palette.Border),
 					s.Background(colCodeBg),
 				).Children(func() {
-					ui.Text(logBody).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Text))
+					ui.Dynamic(func() {
+						_ = st.Revision.Get()
+						_ = st.LogRevision.Get()
+						task, ok := st.Queue.Get(logID)
+						if !ok {
+							return
+						}
+						lines := task.LogLines
+						if len(lines) > 2000 {
+							lines = lines[len(lines)-2000:]
+						}
+						logBody := strings.Join(lines, "\n")
+						if logBody == "" {
+							logBody = st.T("暂无日志输出", "No log output yet")
+						}
+						ui.Text(logBody).HighlightText(hl).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Text))
+					})
 				})
 			})
 		})
 	})
 }
 
-func renderTaskRow(st *AppState, task *model.Task, idx, total int) {
-	selected := st.IsTaskSelected(task.ID)
+func renderTaskRow(st *AppState, task *model.Task, idx, total int, selected bool) {
 	cardBorder := s.Palette.Border
 	if selected {
 		cardBorder = s.Palette.Accent
@@ -425,6 +496,9 @@ func renderTaskRow(st *AppState, task *model.Task, idx, total int) {
 						st.RevealOutputFile(task.OutputPath)
 					})
 				}
+				ui.Button(st.T("日志", "Log")).OnClick(func() {
+					st.LogTaskID.Set(task.ID)
+				})
 				ui.Button(st.T("重置", "Reset")).OnClick(func() {
 					_ = st.Manager.ResetTask(task.ID)
 				})

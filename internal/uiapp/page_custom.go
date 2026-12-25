@@ -153,19 +153,33 @@ func renderMediaInspectorCard(st *AppState) {
 			}
 
 			if st.ProbeViewMode.Get() == "raw" {
-				raw := det.RawJSON
-				if len(raw) > 4000 {
-					raw = raw[:4000] + "\n... (已截断显示，点击右上角可复制完整 JSON)"
+				ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+					st.ProbeFindOpen.Set(true)
+				})
+				hl := &ui.TextHighlight{
+					Terms: func() []string {
+						q := strings.TrimSpace(st.ProbeFindQuery.Get())
+						if q == "" {
+							return nil
+						}
+						return []string{q}
+					},
+					Current: func() int { return st.ProbeFindMatch.Get() },
 				}
 				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-						ui.Text(st.T("ffprobe 原始 JSON 输出", "Raw ffprobe JSON")).Style(s.Grow(1), s.FontSize(12), s.FontWeight(s.Semibold))
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+						ui.Text(st.T("ffprobe 原始 JSON 输出（支持 Cmd+F 检索高亮）", "Raw ffprobe JSON (Cmd+F to search)")).Style(s.Grow(1), s.FontSize(12), s.FontWeight(s.Semibold))
+						ui.Button(st.T("搜索 JSON", "Find")).OnClick(func() {
+							st.ProbeFindOpen.Update(func(v bool) bool { return !v })
+						})
 						ui.Button(st.T("复制完整 JSON", "Copy Full JSON")).OnClick(func() {
 							st.CopyText(det.RawJSON, st.T("已复制完整 ffprobe JSON", "Copied full ffprobe JSON"))
 						})
 					})
-					ui.Box().Style(
+					ui.FindBar(st.ProbeFindOpen, st.ProbeFindQuery, hl.Count, st.ProbeFindMatch)
+					ui.ScrollView().Style(
 						s.Width(s.Fill),
+						s.Height(320),
 						s.Padding(10),
 						s.Radius(8),
 						s.BorderWidth(1),
@@ -173,7 +187,7 @@ func renderMediaInspectorCard(st *AppState) {
 						s.BorderColor(s.Palette.Border),
 						s.Background(colCodeBg),
 					).Children(func() {
-						ui.Text(raw).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.Text))
+						ui.Text(det.RawJSON).HighlightText(hl).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.Text))
 					})
 				})
 				return

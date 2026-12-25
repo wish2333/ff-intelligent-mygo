@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,6 +39,9 @@ type AppState struct {
 	Revision            *ui.Signal[int]
 	LogRevision         *ui.Signal[int]
 	LogTaskID           *ui.Signal[string]
+	LogFindOpen         *ui.Signal[bool]
+	LogFindQuery        *ui.Signal[string]
+	LogFindMatch        *ui.Signal[int]
 	DragHover           *ui.Signal[bool]
 	KeepAwakeActive     *ui.Signal[bool]
 	QueueFilter         *ui.Signal[string] // "all" | "pending" | "running" | "completed" | "failed"
@@ -66,6 +71,8 @@ type AppState struct {
 	DefaultOutputDir *ui.Signal[string]
 	MaxWorkersText   *ui.Signal[string]
 	DoctorSummary    *ui.Signal[string]
+	DiagSummary      *ui.Signal[string]
+	LastProfilePath  *ui.Signal[string]
 	KeepAwakeEnabled *ui.Signal[bool]
 	NotifyOnDone     *ui.Signal[bool]
 
@@ -101,11 +108,14 @@ type AppState struct {
 	PreviewLastPath  *ui.Signal[string]
 
 	// P1 Tool: Media Inspector (ffprobe)
-	ProbePath     *ui.Signal[string]
-	ProbeLoading  *ui.Signal[bool]
-	ProbeError    *ui.Signal[string]
-	ProbeViewMode *ui.Signal[string] // "parsed" | "raw"
-	ProbeRevision *ui.Signal[int]
+	ProbePath      *ui.Signal[string]
+	ProbeLoading   *ui.Signal[bool]
+	ProbeError     *ui.Signal[string]
+	ProbeViewMode  *ui.Signal[string] // "parsed" | "raw"
+	ProbeRevision  *ui.Signal[int]
+	ProbeFindOpen  *ui.Signal[bool]
+	ProbeFindQuery *ui.Signal[string]
+	ProbeFindMatch *ui.Signal[int]
 	probeMu       sync.RWMutex
 	probeResult   *ffmpeg.DetailedMediaInfo
 
@@ -196,6 +206,9 @@ func NewAppState() *AppState {
 		Revision:            ui.NewSignal(0),
 		LogRevision:         ui.NewSignal(0),
 		LogTaskID:           ui.NewSignal(""),
+		LogFindOpen:         ui.NewSignal(false),
+		LogFindQuery:        ui.NewSignal(""),
+		LogFindMatch:        ui.NewSignal(0),
 		DragHover:           ui.NewSignal(false),
 		KeepAwakeActive:     ui.NewSignal(false),
 		QueueFilter:         ui.NewSignal("all"),
@@ -210,6 +223,8 @@ func NewAppState() *AppState {
 		DefaultOutputDir:    ui.NewSignal(settings.DefaultOutputDir),
 		MaxWorkersText:      ui.NewSignal(strconv.Itoa(settings.MaxWorkers)),
 		DoctorSummary:       ui.NewSignal(""),
+		DiagSummary:         ui.NewSignal(""),
+		LastProfilePath:     ui.NewSignal(""),
 		KeepAwakeEnabled:    ui.NewSignal(true),
 		NotifyOnDone:        ui.NewSignal(true),
 		PresetRevision:      ui.NewSignal(0),
@@ -244,6 +259,9 @@ func NewAppState() *AppState {
 		ProbeError:          ui.NewSignal(""),
 		ProbeViewMode:       ui.NewSignal("parsed"),
 		ProbeRevision:       ui.NewSignal(0),
+		ProbeFindOpen:       ui.NewSignal(false),
+		ProbeFindQuery:      ui.NewSignal(""),
+		ProbeFindMatch:      ui.NewSignal(0),
 		Rotate:              ui.NewSignal(""),
 		AspectConvert:       ui.NewSignal(""),
 		TargetResolution:    ui.NewSignal(""),
@@ -316,6 +334,7 @@ func NewAppState() *AppState {
 		})
 	})
 	st.RefreshDoctor()
+	st.RefreshDiagnostics()
 	return st
 }
 
@@ -560,6 +579,67 @@ func (s *AppState) RefreshDoctor() {
 		parts = append(parts, "Auto-Editor "+rep.AutoEditor.Version)
 	}
 	s.DoctorSummary.Set(strings.Join(parts, " · "))
+}
+
+// RefreshDiagnostics samples Go runtime memory & goroutine stats for the Settings diagnostics card.
+func (s *AppState) RefreshDiagnostics() {
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	heapMB := float64(ms.HeapAlloc) / (1024 * 1024)
+	sysMB := float64(ms.Sys) / (1024 * 1024)
+	s.DiagSummary.Set(fmt.Sprintf(
+		s.T("HeapAlloc %.1f MB · Sys %.1f MB · Goroutines %d · GC %d 次", "HeapAlloc %.1f MB · Sys %.1f MB · Goroutines %d · GC %d"),
+		heapMB, sysMB, runtime.NumGoroutine(), ms.NumGC,
+	))
+}
+
+// ExportHeapProfile writes a Go heap pprof snapshot to os.TempDir() and notifies with a Reveal action.
+func (s *AppState) ExportHeapProfile() string {
+	runtime.GC()
+	outPath := filepath.Join(os.TempDir(), fmt.Sprintf("ff-intelligent-heap-%s.pprof", time.Now().Format("20060102-150405")))
+	f, err := os.Create(outPath)
+	if err != nil {
+		s.NotifyError(s.T("导出 Heap 快照失败: ", "Failed to export heap profile: ") + err.Error())
+		return ""
+	}
+	defer f.Close()
+	if err := pprof.WriteHeapProfile(f); err != nil {
+		s.NotifyError(s.T("写入 Heap 快照失败: ", "Failed to write heap profile: ") + err.Error())
+		return ""
+	}
+	s.LastProfilePath.Set(outPath)
+	s.RefreshDiagnostics()
+	s.NotifyAction(
+		s.T("已导出 Heap 快照: ", "Exported heap profile: ")+filepath.Base(outPath),
+		s.T("定位文件", "Reveal"),
+		func() { s.RevealOutputFile(outPath) },
+	)
+	return outPath
+}
+
+// ExportGoroutineProfile writes a human-readable goroutine stack dump to os.TempDir() and notifies with a Reveal action.
+func (s *AppState) ExportGoroutineProfile() string {
+	outPath := filepath.Join(os.TempDir(), fmt.Sprintf("ff-intelligent-goroutines-%s.txt", time.Now().Format("20060102-150405")))
+	f, err := os.Create(outPath)
+	if err != nil {
+		s.NotifyError(s.T("导出 Goroutine 堆栈失败: ", "Failed to export goroutine dump: ") + err.Error())
+		return ""
+	}
+	defer f.Close()
+	if p := pprof.Lookup("goroutine"); p != nil {
+		if err := p.WriteTo(f, 2); err != nil {
+			s.NotifyError(s.T("写入 Goroutine 堆栈失败: ", "Failed to write goroutine dump: ") + err.Error())
+			return ""
+		}
+	}
+	s.LastProfilePath.Set(outPath)
+	s.RefreshDiagnostics()
+	s.NotifyAction(
+		s.T("已导出 Goroutine 堆栈: ", "Exported goroutine dump: ")+filepath.Base(outPath),
+		s.T("定位文件", "Reveal"),
+		func() { s.RevealOutputFile(outPath) },
+	)
+	return outPath
 }
 
 // OnVideoCodecChange syncs dependent transcode fields when the user picks a video encoder.

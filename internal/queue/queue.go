@@ -132,6 +132,48 @@ func (q *Queue) MoveTask(id string, delta int) bool {
 	return false
 }
 
+// ReorderByIDs applies a new ordering for the subset of tasks listed in orderedIDs
+// while keeping any filtered-out tasks pinned at their original positions.
+func (q *Queue) ReorderByIDs(orderedIDs []string) bool {
+	if len(orderedIDs) <= 1 {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	byID := make(map[string]*model.Task, len(q.tasks))
+	for _, t := range q.tasks {
+		byID[t.ID] = t
+	}
+	inSubset := make(map[string]bool, len(orderedIDs))
+	reordered := make([]*model.Task, 0, len(orderedIDs))
+	for _, id := range orderedIDs {
+		if t, ok := byID[id]; ok && !inSubset[id] {
+			inSubset[id] = true
+			reordered = append(reordered, t)
+		}
+	}
+	if len(reordered) <= 1 {
+		return false
+	}
+
+	changed := false
+	idx := 0
+	for i, t := range q.tasks {
+		if inSubset[t.ID] {
+			if q.tasks[i] != reordered[idx] {
+				changed = true
+			}
+			q.tasks[i] = reordered[idx]
+			idx++
+		}
+	}
+	if changed {
+		_ = q.saveLocked()
+	}
+	return changed
+}
+
 // Summary returns counts by state.
 func (q *Queue) Summary() Summary {
 	q.mu.RLock()

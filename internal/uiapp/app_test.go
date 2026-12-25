@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -9,7 +10,15 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func isolateTestEnv(t *testing.T) {
+	t.Helper()
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	t.Setenv("XDG_CONFIG_HOME", tmp)
+}
+
 func TestRootViewAllSevenPagesNavigation(t *testing.T) {
+	isolateTestEnv(t)
 	tt := ui.NewTester(RootView, 1220, 780)
 
 	if !tt.HasText("FF Intelligent") || !tt.HasText("任务队列") {
@@ -94,6 +103,7 @@ func TestRootViewAllSevenPagesNavigation(t *testing.T) {
 }
 
 func TestImportFilesCompletedMetricsAndFilters(t *testing.T) {
+	isolateTestEnv(t)
 	var st *AppState
 	tt := ui.NewTester(func() {
 		st = NewAppState()
@@ -163,6 +173,7 @@ func TestImportFilesCompletedMetricsAndFilters(t *testing.T) {
 }
 
 func TestP0P1P2UXFeatures(t *testing.T) {
+	isolateTestEnv(t)
 	var st *AppState
 	tt := ui.NewTester(func() {
 		st = NewAppState()
@@ -252,6 +263,7 @@ func TestP0P1P2UXFeatures(t *testing.T) {
 }
 
 func TestBatch1NativeOptimizations(t *testing.T) {
+	isolateTestEnv(t)
 	var st *AppState
 	tt := ui.NewTester(func() {
 		st = NewAppState()
@@ -326,5 +338,78 @@ func TestBatch1NativeOptimizations(t *testing.T) {
 	}
 	if st.VideoCodec.Peek() != "copy" || st.AudioCodec.Peek() != "copy" {
 		t.Fatalf("expected Remux command from palette to set copy/copy, got %s/%s", st.VideoCodec.Peek(), st.AudioCodec.Peek())
+	}
+}
+
+func TestBatch2ScaleSearchAndDiagnostics(t *testing.T) {
+	isolateTestEnv(t)
+	var st *AppState
+	tt := ui.NewTester(func() {
+		st = NewAppState()
+		st.ApplyTheme(st.Theme.Get())
+		renderShell(st)
+	}, 1280, 800)
+
+	// 1. Vibrancy transparency toggle renders cleanly
+	tt.SetVibrancy(true)
+	tt.Frame()
+
+	// 2. Virtualized queue list + subset ReorderByIDs preserves filtered-out task positions
+	st.PostUI(func() {
+		st.AddFiles([]string{"/tmp/b2_1.mp4", "/tmp/b2_2.mp4", "/tmp/b2_3.mp4"})
+		tasks := st.Queue.List()
+		n := len(tasks)
+		// Mark middle task completed so it's outside the pending subset
+		_, _ = tasks[n-2].Transition(model.StateRunning)
+		_, _ = tasks[n-2].Transition(model.StateCompleted)
+		id1, id2, id3 := tasks[n-3].ID, tasks[n-2].ID, tasks[n-1].ID
+		// Reorder only the two pending tasks [id3, id1]; id2 must remain in its slot
+		if !st.Queue.ReorderByIDs([]string{id3, id1}) {
+			t.Errorf("expected ReorderByIDs to return true")
+		}
+		after := st.Queue.List()
+		if after[n-3].ID != id3 || after[n-2].ID != id2 || after[n-1].ID != id1 {
+			t.Errorf("unexpected order after subset ReorderByIDs: got [%s, %s, %s], want [%s, %s, %s]", after[n-3].ID, after[n-2].ID, after[n-1].ID, id3, id2, id1)
+		}
+		// Append logs and open log drawer + FindBar search
+		after[n-3].AppendLog("frame=100 fps=60 q=23.0")
+		after[n-3].AppendLog("warning: deprecated pixel format")
+		after[n-3].AppendLog("muxing overhead: 0.12%")
+		st.LogTaskID.Set(id3)
+		st.LogFindOpen.Set(true)
+		st.LogFindQuery.Set("warning")
+		st.Bump()
+	})
+	tt.Frame()
+
+	joined := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(joined, "b2_3.mp4") || !strings.Contains(joined, "warning: deprecated pixel format") {
+		t.Fatalf("expected virtualized queue row and log drawer content, got: %s", joined)
+	}
+
+	// 3. Settings Runtime Diagnostics & pprof export
+	if err := tt.Click("设置"); err != nil {
+		t.Fatalf("click 设置 failed: %v", err)
+	}
+	if !tt.HasText("运行诊断与性能快照 (pprof)") || !strings.Contains(st.DiagSummary.Peek(), "HeapAlloc") {
+		t.Fatalf("expected diagnostics card and HeapAlloc summary, got: %q", st.DiagSummary.Peek())
+	}
+
+	var heapPath, goroutinePath string
+	st.PostUI(func() {
+		heapPath = st.ExportHeapProfile()
+		goroutinePath = st.ExportGoroutineProfile()
+	})
+	tt.Frame()
+
+	for _, p := range []string{heapPath, goroutinePath} {
+		if p == "" {
+			t.Fatalf("expected non-empty exported profile path")
+		}
+		info, err := os.Stat(p)
+		if err != nil || info.Size() == 0 {
+			t.Fatalf("expected non-empty profile file at %s, err=%v", p, err)
+		}
+		_ = os.Remove(p)
 	}
 }

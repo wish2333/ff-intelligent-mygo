@@ -3,6 +3,7 @@ package uiapp
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,14 +14,20 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type mergeRowItem struct {
+	Key   string
+	Index int
+	Path  string
+}
+
 func renderMergePage(st *AppState) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
 		pageHeader(
 			st.T("多视频合并", "Video Merge"),
-			st.T("支持批量拖入与上下重排片段顺序，自动拼接片头片尾，兼容无损与跨规格重编码合并。", "Drop and reorder clips, prepend/append intro & outro, and choose lossless or filter_complex merge."),
+			st.T("支持批量拖入与鼠标直接拖拽重排片段顺序，自动拼接片头片尾，兼容无损与跨规格重编码合并。", "Drop and drag-reorder clips, prepend/append intro & outro, and choose lossless or filter_complex merge."),
 		)
 
-		// Merge File List & Ordering
+		// Merge File List & Drag-to-Reorder
 		ui.Box().
 			Style(cardStyle()).
 			OnFileDrop(func(files []string) {
@@ -46,9 +53,24 @@ func renderMergePage(st *AppState) {
 					})
 				})
 
-				ui.Dynamic(func() {
+				mergeItems := ui.NewMemoFunc(func() []mergeRowItem {
 					files := st.MergeFiles.Get()
-					if len(files) == 0 {
+					seen := make(map[string]int, len(files))
+					out := make([]mergeRowItem, len(files))
+					for i, f := range files {
+						seen[f]++
+						out[i] = mergeRowItem{
+							Key:   fmt.Sprintf("%s#%d", f, seen[f]),
+							Index: i,
+							Path:  f,
+						}
+					}
+					return out
+				}, slices.Equal[[]mergeRowItem])
+
+				ui.Dynamic(func() {
+					items := mergeItems.Get()
+					if len(items) == 0 {
 						ui.Column().Style(
 							s.Width(s.Fill),
 							s.Padding(24),
@@ -61,42 +83,50 @@ func renderMergePage(st *AppState) {
 							s.Background(colDropBg),
 						).Children(func() {
 							ui.Text(st.T("将多个视频片段拖入此处，或点击「添加视频片段」", "Drop multiple video clips here, or click 'Add Clips'")).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
-							ui.Text(st.T("建议至少添加 2 个视频文件，支持上移/下移调整拼接顺序", "Add at least 2 clips; reorder freely with Up / Down controls")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+							ui.Text(st.T("建议至少添加 2 个视频文件，支持鼠标直接拖拽行或上移/下移调整顺序", "Add at least 2 clips; drag rows or use Up / Down to reorder")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 						})
 						return
 					}
-					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-						for i, f := range files {
-							idx := i
-							filePath := f
-							ui.Row().Style(
-								s.Width(s.Fill),
-								s.Align(s.Center),
-								s.PaddingX(10),
-								s.PaddingY(8),
-								s.Gap(8),
-								s.Radius(8),
-								s.Background(colCodeBg),
-							).Children(func() {
-								ui.Box().Style(s.PaddingX(8), s.PaddingY(2), s.Radius(999), s.Background(s.Palette.Selection)).Children(func() {
-									ui.Text(fmt.Sprintf("#%d", idx+1)).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
-								})
-								ui.Column().Style(s.Grow(1), s.Gap(1)).Children(func() {
-									ui.Text(filepath.Base(filePath)).Style(s.FontSize(13), s.FontWeight(s.Semibold))
-									ui.Text(filePath).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
-								})
-								ui.Button(st.T("上移", "Up")).OnClick(func() {
-									st.MoveMergeFile(idx, -1)
-								})
-								ui.Button(st.T("下移", "Down")).OnClick(func() {
-									st.MoveMergeFile(idx, 1)
-								})
-								ui.Button(st.T("移除", "Remove")).OnClick(func() {
-									st.RemoveMergeFile(idx)
-								})
+
+					listH := float32(min(len(items)*58+8, 280))
+					ui.List(mergeItems, func(it mergeRowItem) string { return it.Key }, func(it mergeRowItem, _ ui.ListRow) {
+						idx := it.Index
+						filePath := it.Path
+						ui.Row().Style(
+							s.Width(s.Fill),
+							s.Align(s.Center),
+							s.PaddingX(10),
+							s.PaddingY(8),
+							s.Gap(8),
+							s.Radius(8),
+							s.Background(colCodeBg),
+						).Children(func() {
+							ui.Text("⋮⋮").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Cursor(s.CursorPointer))
+							ui.Box().Style(s.PaddingX(8), s.PaddingY(2), s.Radius(999), s.Background(s.Palette.Selection)).Children(func() {
+								ui.Text(fmt.Sprintf("#%d", idx+1)).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
 							})
-						}
-					})
+							ui.Column().Style(s.Grow(1), s.Gap(1)).Children(func() {
+								ui.Text(filepath.Base(filePath)).Style(s.FontSize(13), s.FontWeight(s.Semibold))
+								ui.Text(filePath).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+							})
+							ui.Button(st.T("上移", "Up")).OnClick(func() {
+								st.MoveMergeFile(idx, -1)
+							})
+							ui.Button(st.T("下移", "Down")).OnClick(func() {
+								st.MoveMergeFile(idx, 1)
+							})
+							ui.Button(st.T("移除", "Remove")).OnClick(func() {
+								st.RemoveMergeFile(idx)
+							})
+						})
+					}).
+						RowHeight(54).
+						Reorder(func(rows []int, to int) {
+							st.MergeFiles.Set(ui.MoveItems(st.MergeFiles.Peek(), rows, to))
+						}).
+						RowStyle(s.PaddingBottom(6)).
+						Label(st.T("多视频合并列表", "Video Merge Clips")).
+						Style(s.Width(s.Fill), s.Height(listH))
 				})
 			})
 

@@ -129,6 +129,40 @@ func renderSettingsPage(st *AppState) {
 				})
 			})
 		})
+
+		// Runtime Diagnostics & pprof export card
+		ui.Column().Style(cardStyle()).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(st.T("运行诊断与性能快照 (pprof)", "Runtime Diagnostics & pprof")).Style(s.Grow(1), s.FontSize(15), s.FontWeight(s.Semibold))
+				ui.Button(st.T("刷新指标", "Refresh")).OnClick(func() {
+					st.RefreshDiagnostics()
+				})
+			})
+			ui.Box().Style(
+				s.Width(s.Fill),
+				s.Padding(10),
+				s.Radius(8),
+				s.Background(colCodeBg),
+			).Children(func() {
+				ui.Text(st.DiagSummary).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Text))
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+				ui.Button(st.T("导出 Heap 内存快照 (.pprof)", "Export Heap Profile")).OnClick(func() {
+					st.ExportHeapProfile()
+				})
+				ui.Button(st.T("导出 Goroutine 堆栈 (.txt)", "Export Goroutine Dump")).OnClick(func() {
+					st.ExportGoroutineProfile()
+				})
+				ui.Dynamic(func() {
+					p := st.LastProfilePath.Get()
+					if p != "" {
+						ui.Button(st.T("定位上次快照", "Reveal Last")).OnClick(func() {
+							st.RevealOutputFile(p)
+						})
+					}
+				})
+			})
+		})
 	})
 }
 

@@ -13,9 +13,11 @@ func Run() error {
 	mygo.App.WhenReady(func() {
 		var win *mygo.Window
 		win = mygo.NewWindow(mygo.WindowOptions{
-			Title:  "FF Intelligent",
-			Width:  1280,
-			Height: 800,
+			Title:         "FF Intelligent",
+			Width:         1280,
+			Height:        800,
+			TitleBarStyle: mygo.TitleBarHiddenInset,
+			Vibrancy:      mygo.VibrancySidebar,
 			Content: ui.View(func() {
 				st := NewAppState()
 				st.nativeRuntime = true
@@ -43,6 +45,18 @@ type navItem struct {
 }
 
 func renderShell(st *AppState) {
+	c := ui.Current()
+	vibrant := c.Vibrancy()
+	titleBar := c.TitleBar()
+
+	// Allow native window vibrancy material to show behind transparent sidebar when available
+	c.Root().Style(s.Dynamic(func() s.Attr {
+		if vibrant.Get() {
+			return s.Background(s.Transparent)
+		}
+		return s.Attr{}
+	}))
+
 	// Native bottom-right toast stack (auto-dismiss, hover-pause, stacked)
 	ui.ToastViewport(func(v ui.Element) {
 		v.Style(s.Position(s.Absolute), s.Right(20), s.Bottom(20), s.Align(s.End))
@@ -63,21 +77,34 @@ func renderShell(st *AppState) {
 	ui.Row().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Background(s.Palette.Background),
 	).Children(func() {
-		// Left Navigation Sidebar (Operate mode: distinct cool-neutral layer + 1px divider)
+		// Left Navigation Sidebar (translucent macOS sidebar vibrancy when supported, solid fallback otherwise)
 		ui.Column().Style(
 			s.Width(224),
 			s.Height(s.Fill),
 			s.Padding(14),
 			s.Gap(10),
-			s.Background(colSidebarBg),
 			s.BorderWidth(0, 1, 0, 0),
 			s.BorderStyle(s.Solid),
 			s.BorderColor(s.Palette.Border),
+			s.Dynamic(func() s.Attr {
+				if vibrant.Get() {
+					return s.Background(s.Transparent)
+				}
+				return s.Background(colSidebarBg)
+			}),
 		).Children(func() {
-			// Brand header
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.PaddingX(6), s.PaddingY(4)).Children(func() {
+			// Traffic-light clearance strip on hiddenInset titlebar windows (draggable)
+			ui.Box().DragWindow().Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+				b := titleBar.Get()
+				if b.Bottom > 0 {
+					return s.Height(b.Bottom + 4)
+				}
+				return s.Height(0)
+			}))
+
+			// Brand header (also draggable window chrome)
+			ui.Row().DragWindow().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.PaddingX(6), s.PaddingY(4)).Children(func() {
 				ui.Icon(icoFilm).Style(s.Width(18), s.Height(18), s.TextColor(s.Palette.Accent))
 				ui.Column().Style(s.Gap(1)).Children(func() {
 					ui.Text("FF Intelligent").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
@@ -128,10 +155,15 @@ func renderShell(st *AppState) {
 			})
 		})
 
-		// Right Main Content Area
-		ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
-			// Top Status Strip (pinned: Doctor summary + KeepAwake + Cmd+K trigger)
-			ui.Row().Style(
+		// Right Main Content Area (always solid background for crisp readability over vibrancy)
+		ui.Column().Style(
+			s.Grow(1),
+			s.Height(s.Fill),
+			s.MinWidth(0),
+			s.Background(s.Palette.Background),
+		).Children(func() {
+			// Top Status Strip (pinned & draggable: Doctor summary + KeepAwake + Cmd+K trigger)
+			ui.Row().DragWindow().Style(
 				s.Width(s.Fill),
 				s.PaddingX(24),
 				s.PaddingY(10),
@@ -141,6 +173,13 @@ func renderShell(st *AppState) {
 				s.BorderWidth(0, 0, 1, 0),
 				s.BorderStyle(s.Solid),
 				s.BorderColor(s.Palette.Border),
+				s.Dynamic(func() s.Attr {
+					b := titleBar.Get()
+					if b.Right > 0 {
+						return s.Padding(10, max(24, b.Right+12), 10, 24)
+					}
+					return s.Attr{}
+				}),
 			).Children(func() {
 				ui.Text(st.DoctorSummary).Style(s.Grow(1), s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 				ui.Dynamic(func() {
@@ -177,13 +216,17 @@ func renderShell(st *AppState) {
 				})
 			})
 
-			// Page Host: Command Config owns full height for ui.Split; other pages scroll cleanly
+			// Page Host: Queue (virtual ui.List) and Command Config (ui.Split) own full height; other pages scroll cleanly
 			ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
 				ui.Dynamic(func() {
 					page := st.Page.Get()
 					_ = st.Language.Get()
-					if page == "config" {
+					switch page {
+					case "config":
 						renderConfigPage(st)
+						return
+					case "queue", "":
+						renderQueuePage(st)
 						return
 					}
 					ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
@@ -199,8 +242,6 @@ func renderShell(st *AppState) {
 								renderAutoCutPage(st)
 							case "settings":
 								renderSettingsPage(st)
-							default:
-								renderQueuePage(st)
 							}
 						})
 					})
