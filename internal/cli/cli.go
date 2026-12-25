@@ -36,12 +36,13 @@ type Envelope struct {
 	Hints   []string `json:"hints,omitempty"`
 }
 
-// ShouldLaunchGUI returns true when the user passed no args or explicitly asked for `gui`.
+// ShouldLaunchGUI returns true when the user passed no args, explicitly asked for `gui`,
+// or when launched from macOS Finder/LaunchServices (which may pass a `-psn_...` argument).
 func ShouldLaunchGUI(args []string) bool {
 	if len(args) == 0 {
 		return true
 	}
-	return args[0] == "gui"
+	return args[0] == "gui" || strings.HasPrefix(args[0], "-psn_")
 }
 
 // Run dispatches headless CLI subcommands and returns a deterministic exit code.
