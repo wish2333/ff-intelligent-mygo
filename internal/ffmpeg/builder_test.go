@@ -206,3 +206,25 @@ func TestClipExtractUsesFileDuration(t *testing.T) {
 		t.Fatalf("unexpected clip extract args: %s", res.Command)
 	}
 }
+
+func TestStripMetadataNoUpscaleAndCustomCodecWarning(t *testing.T) {
+	cfg := model.DefaultTaskConfig()
+	cfg.Transcode.VideoCodec = "prores_ks"
+	cfg.Transcode.Resolution = "1280x720"
+	cfg.Transcode.NoUpscale = true
+	cfg.Transcode.StripMetadata = true
+
+	res, err := BuildCommand("ffmpeg", "in.mov", "out.mov", cfg)
+	if err != nil {
+		t.Fatalf("expected custom codec to warn rather than block: %v", err)
+	}
+	if len(res.Warnings) == 0 {
+		t.Fatalf("expected non-blocking warning for custom codec prores_ks")
+	}
+	if !strings.Contains(res.Command, "-map_metadata -1") {
+		t.Fatalf("expected -map_metadata -1 in %s", res.Command)
+	}
+	if !strings.Contains(res.Command, "min(1280,iw)") || !strings.Contains(res.Command, "min(720,ih)") {
+		t.Fatalf("expected no-upscale scale filter in %s", res.Command)
+	}
+}

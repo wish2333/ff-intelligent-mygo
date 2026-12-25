@@ -12,21 +12,13 @@ import (
 )
 
 func renderQueuePage(st *AppState) {
-	presets, _ := preset.List()
-	presetIDs := make([]string, 0, len(presets))
-	presetNames := make(map[string]string, len(presets))
-	for _, p := range presets {
-		presetIDs = append(presetIDs, p.ID)
-		presetNames[p.ID] = p.Name
-	}
-
 	ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
 		// Page Header + Quick Actions Toolbar
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
 				pageHeader(
 					st.T("任务队列", "Task Queue"),
-					st.T("批量管理转码、混流、合并与自动剪辑任务，支持原生拖放与断点暂停。", "Manage batch transcode, mux, merge, and auto-cut tasks with native drop and pause/resume."),
+					st.T("批量管理转码、混流、合并与自动剪辑任务，支持拖放导入、队列重排、多选批处理与断点暂停。", "Manage batch tasks with native drop, reordering, multi-select actions, and pause/resume."),
 				)
 			})
 			ui.PrimaryButton(st.T("添加文件", "Add Files")).OnClick(func() {
@@ -52,24 +44,31 @@ func renderQueuePage(st *AppState) {
 		ui.Column().Style(cardStyle()).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 				ui.Text(st.T("快速预设", "Preset")).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
-				ui.SelectNamed(st.SelectedPreset, presetIDs, func(id string) string {
-					if name, ok := presetNames[id]; ok {
-						return name
-					}
-					return id
+				ui.Dynamic(func() {
+					_ = st.PresetRevision.Get()
+					presets, _ := preset.List()
+					ui.Box().Style(s.Width(260)).Children(func() {
+						GroupedCombo(st.SelectedPreset, presetComboGroups(st, presets), GroupedComboOptions{
+							Placeholder: st.T("选择或搜索预设…", "Select or search preset..."),
+							OnSelect: func(id string) {
+								st.ApplyPreset(id)
+							},
+						})
+					})
 				})
 				ui.Button(st.T("应用预设", "Apply")).OnClick(func() {
 					st.ApplyPreset(st.SelectedPreset.Get())
 				})
 				ui.Spacer()
-				ui.TextInput(st.QueueSearch).Style(s.Width(220))
+				ui.TextInput(st.QueueSearch).Placeholder(st.T("搜索文件名…", "Search filename...")).Style(s.Width(220))
 			})
 
-			// Status Filter Pills
+			// Status Filter Pills + Multi-Select Batch Action Strip
 			ui.Dynamic(func() {
 				_ = st.Revision.Get()
 				active := st.QueueFilter.Get()
 				sum := st.Queue.Summary()
+				selCount := len(st.SelectedTaskIDs.Get())
 				filters := []struct {
 					id    string
 					label string
@@ -102,6 +101,32 @@ func renderQueuePage(st *AppState) {
 							ui.Text(ff.label).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(fg))
 						})
 					}
+
+					ui.Spacer()
+
+					if selCount > 0 {
+						ui.Text(fmt.Sprintf(st.T("已选 %d 项", "%d selected"), selCount)).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
+						ui.PrimaryButton(st.T("启动选中", "Start Sel")).OnClick(func() {
+							st.BatchStartSelected()
+						})
+						ui.Button(st.T("套用配置", "Apply Cfg")).OnClick(func() {
+							st.BatchApplyConfigSelected()
+						})
+						ui.Button(st.T("批量移除", "Remove Sel")).OnClick(func() {
+							st.BatchRemoveSelected()
+						})
+						ui.Button(st.T("取消选择", "Clear")).OnClick(func() {
+							st.ClearTaskSelection()
+						})
+					} else if sum.Total > 0 {
+						ui.Button(st.T("全选任务", "Select All")).OnClick(func() {
+							var ids []string
+							for _, t := range st.Queue.List() {
+								ids = append(ids, t.ID)
+							}
+							st.SelectedTaskIDs.Set(ids)
+						})
+					}
 				})
 			})
 		})
@@ -121,6 +146,7 @@ func renderQueuePage(st *AppState) {
 			Children(func() {
 				ui.Dynamic(func() {
 					_ = st.Revision.Get()
+					_ = st.SelectedTaskIDs.Get()
 					over := st.DragHover.Get()
 					filter := st.QueueFilter.Get()
 					query := strings.ToLower(strings.TrimSpace(st.QueueSearch.Get()))
@@ -206,9 +232,9 @@ func renderQueuePage(st *AppState) {
 							return
 						}
 
-						for _, t := range visible {
+						for i, t := range visible {
 							task := t
-							renderTaskRow(st, task)
+							renderTaskRow(st, task, i, len(visible))
 						}
 					})
 				})
@@ -260,9 +286,45 @@ func renderQueuePage(st *AppState) {
 	})
 }
 
-func renderTaskRow(st *AppState, task *model.Task) {
-	ui.Column().Style(cardStyle()).Children(func() {
+func renderTaskRow(st *AppState, task *model.Task, idx, total int) {
+	selected := st.IsTaskSelected(task.ID)
+	cardBorder := s.Palette.Border
+	if selected {
+		cardBorder = s.Palette.Accent
+	}
+
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Padding(16),
+		s.Gap(12),
+		s.Radius(12),
+		s.BorderWidth(1),
+		s.BorderStyle(s.Solid),
+		s.BorderColor(cardBorder),
+		s.Background(s.Palette.Surface),
+	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+			// Multi-select toggle pill
+			checkBg := colNeutralBg
+			checkFg := colNeutralText
+			checkMark := "☐"
+			if selected {
+				checkBg = s.Palette.Selection
+				checkFg = s.Palette.Accent
+				checkMark = "☑"
+			}
+			ui.ButtonBase().Style(
+				s.PaddingX(6),
+				s.PaddingY(3),
+				s.Radius(6),
+				s.Cursor(s.CursorPointer),
+				s.Background(checkBg),
+			).OnClick(func() {
+				st.ToggleTaskSelected(task.ID)
+			}).Children(func() {
+				ui.Text(checkMark).Style(s.FontSize(13), s.TextColor(checkFg))
+			})
+
 			ui.Column().Style(s.Grow(1), s.Gap(3)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 					ui.Text(task.FileName).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
@@ -290,9 +352,31 @@ func renderTaskRow(st *AppState, task *model.Task) {
 
 			statePill(st, task.State)
 
+			// Quick Inspect action (opens ffprobe Media Inspector)
+			if task.FilePath != "" {
+				ui.Button(st.T("探测", "Inspect")).OnClick(func() {
+					st.Page.Set("custom")
+					st.InspectFile(task.FilePath)
+				})
+			}
+
 			// State-machine mapped actions
 			switch task.State {
 			case model.StatePending:
+				if idx > 0 {
+					ui.Button("↑").OnClick(func() {
+						if st.Queue.MoveTask(task.ID, -1) {
+							st.Bump()
+						}
+					})
+				}
+				if idx < total-1 {
+					ui.Button("↓").OnClick(func() {
+						if st.Queue.MoveTask(task.ID, 1) {
+							st.Bump()
+						}
+					})
+				}
 				ui.PrimaryButton(st.T("开始", "Start")).OnClick(func() {
 					_ = st.Manager.StartTask(task.ID, st.CurrentConfig())
 				})
@@ -371,7 +455,7 @@ func renderTaskRow(st *AppState, task *model.Task) {
 			})
 		}
 
-		// Running / Paused live progress bar
+		// Running / Paused live progress bar with ETA & elapsed/total time
 		if task.State == model.StateRunning || task.State == model.StatePaused {
 			frac := task.Progress.Percent / 100.0
 			if frac < 0 {
@@ -383,17 +467,23 @@ func renderTaskRow(st *AppState, task *model.Task) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 				ui.ProgressBar(frac).Style(s.Grow(1))
 				info := fmt.Sprintf("%.1f%%", task.Progress.Percent)
+				if task.Progress.TotalSeconds > 0 {
+					info += fmt.Sprintf(" (%s/%s)", formatShortTime(task.Progress.CurrentSeconds), formatShortTime(task.Progress.TotalSeconds))
+				}
 				if task.Progress.Speed != "" {
 					info += " · " + strings.TrimSuffix(task.Progress.Speed, "x") + "x"
 				}
 				if task.Progress.FPS != "" {
 					info += " · " + task.Progress.FPS + "fps"
 				}
+				if task.Progress.EstimatedRemaining != "" {
+					info += st.T(" · 剩余 ", " · ETA ") + task.Progress.EstimatedRemaining
+				}
 				ui.Text(info).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 			})
 		}
 
-		// Completed output size + compression ratio summary (matching v2.2.6 UX improvement)
+		// Completed output size + compression ratio summary
 		if task.State == model.StateCompleted {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 				if task.OutputFileSizeBytes > 0 {
@@ -414,4 +504,18 @@ func renderTaskRow(st *AppState, task *model.Task) {
 			})
 		}
 	})
+}
+
+func formatShortTime(sec float64) string {
+	total := int(sec + 0.5)
+	if total < 0 {
+		total = 0
+	}
+	h := total / 3600
+	m := (total % 3600) / 60
+	s := total % 60
+	if h > 0 {
+		return fmt.Sprintf("%d:%02d:%02d", h, m, s)
+	}
+	return fmt.Sprintf("%d:%02d", m, s)
 }

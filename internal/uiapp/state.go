@@ -3,10 +3,13 @@ package uiapp
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"ff-intelligent-mygo/internal/autoeditor"
 	"ff-intelligent-mygo/internal/config"
@@ -34,6 +37,7 @@ type AppState struct {
 	KeepAwakeActive *ui.Signal[bool]
 	QueueFilter     *ui.Signal[string] // "all" | "pending" | "running" | "completed" | "failed"
 	QueueSearch     *ui.Signal[string]
+	SelectedTaskIDs *ui.Signal[[]string]
 
 	// Runtime handles (main-thread marshaling & native desktop integration)
 	nativeRuntime    bool
@@ -57,19 +61,45 @@ type AppState struct {
 	KeepAwakeEnabled *ui.Signal[bool]
 	NotifyOnDone     *ui.Signal[bool]
 
-	// Preset & Transcode Signals
-	SelectedPreset  *ui.Signal[string]
-	VideoCodec      *ui.Signal[string]
-	AudioCodec      *ui.Signal[string]
-	QualityMode     *ui.Signal[string]
-	QualityValue    *ui.Signal[string]
-	SpeedPreset     *ui.Signal[string]
-	Resolution      *ui.Signal[string]
-	Framerate       *ui.Signal[string]
-	VideoBitrate    *ui.Signal[string]
-	AudioBitrate    *ui.Signal[string]
-	PixelFormat     *ui.Signal[string]
-	OutputExtension *ui.Signal[string]
+	// Preset Manager & Transcode Signals
+	PresetRevision      *ui.Signal[int]
+	SelectedPreset      *ui.Signal[string]
+	ShowSavePreset      *ui.Signal[bool]
+	NewPresetName       *ui.Signal[string]
+	NewPresetDesc       *ui.Signal[string]
+	ConfirmDeletePreset *ui.Signal[bool]
+	VideoCodec          *ui.Signal[string]
+	AudioCodec          *ui.Signal[string]
+	QualityMode         *ui.Signal[string]
+	QualityValue        *ui.Signal[string]
+	SpeedPreset         *ui.Signal[string]
+	Resolution          *ui.Signal[string]
+	Framerate           *ui.Signal[string]
+	VideoBitrate        *ui.Signal[string]
+	AudioBitrate        *ui.Signal[string]
+	PixelFormat         *ui.Signal[string]
+	OutputExtension     *ui.Signal[string]
+	MaxBitrate          *ui.Signal[string]
+	Bufsize             *ui.Signal[string]
+	StripMetadata       *ui.Signal[bool]
+	NoUpscale           *ui.Signal[bool]
+
+	// P1 Tools: Target File Size Calculator & 15s Preview Clip
+	TargetSizeMB     *ui.Signal[string]
+	CalcDurationSec  *ui.Signal[string]
+	CalcBitrateValue *ui.Signal[string]
+	CalcResultText   *ui.Signal[string]
+	PreviewRunning   *ui.Signal[bool]
+	PreviewLastPath  *ui.Signal[string]
+
+	// P1 Tool: Media Inspector (ffprobe)
+	ProbePath     *ui.Signal[string]
+	ProbeLoading  *ui.Signal[bool]
+	ProbeError    *ui.Signal[string]
+	ProbeViewMode *ui.Signal[string] // "parsed" | "raw"
+	ProbeRevision *ui.Signal[int]
+	probeMu       sync.RWMutex
+	probeResult   *ffmpeg.DetailedMediaInfo
 
 	// Filter Signals
 	Rotate            *ui.Signal[string]
@@ -148,86 +178,107 @@ func NewAppState() *AppState {
 	_ = q.Load()
 
 	st := &AppState{
-		Page:              ui.NewSignal("queue"),
-		ConfigTab:         ui.NewSignal("transcode"),
-		Language:          ui.NewSignal(lang),
-		Theme:             ui.NewSignal(theme),
-		ToastMsg:          ui.NewSignal(""),
-		Revision:          ui.NewSignal(0),
-		LogTaskID:         ui.NewSignal(""),
-		DragHover:         ui.NewSignal(false),
-		KeepAwakeActive:   ui.NewSignal(false),
-		QueueFilter:       ui.NewSignal("all"),
-		QueueSearch:       ui.NewSignal(""),
-		uiCtx:             ui.Current(),
-		Queue:             q,
-		FFmpegPath:        ui.NewSignal(settings.FFmpegPath),
-		FFprobePath:       ui.NewSignal(settings.FFprobePath),
-		AutoEditorPath:    ui.NewSignal(settings.AutoEditorPath),
-		DefaultOutputDir:  ui.NewSignal(settings.DefaultOutputDir),
-		MaxWorkersText:    ui.NewSignal(strconv.Itoa(settings.MaxWorkers)),
-		DoctorSummary:     ui.NewSignal(""),
-		KeepAwakeEnabled:  ui.NewSignal(true),
-		NotifyOnDone:      ui.NewSignal(true),
-		SelectedPreset:    ui.NewSignal("builtin-h264-balanced"),
-		VideoCodec:        ui.NewSignal("libx264"),
-		AudioCodec:        ui.NewSignal("aac"),
-		QualityMode:       ui.NewSignal("crf"),
-		QualityValue:      ui.NewSignal("23"),
-		SpeedPreset:       ui.NewSignal("medium"),
-		Resolution:        ui.NewSignal(""),
-		Framerate:         ui.NewSignal(""),
-		VideoBitrate:      ui.NewSignal(""),
-		AudioBitrate:      ui.NewSignal("192k"),
-		PixelFormat:       ui.NewSignal("yuv420p"),
-		OutputExtension:   ui.NewSignal(".mp4"),
-		Rotate:            ui.NewSignal(""),
-		AspectConvert:     ui.NewSignal(""),
-		TargetResolution:  ui.NewSignal(""),
-		BgImagePath:       ui.NewSignal(""),
-		Crop:              ui.NewSignal(""),
-		Volume:            ui.NewSignal(""),
-		AudioNormalize:    ui.NewSignal(false),
-		TargetLoudness:    ui.NewSignal("-16"),
-		TruePeak:          ui.NewSignal("-1"),
-		LRA:               ui.NewSignal("11"),
-		Speed:             ui.NewSignal(""),
-		WatermarkPath:     ui.NewSignal(""),
-		WatermarkPosition: ui.NewSignal("bottom-right"),
-		WatermarkMargin:   ui.NewSignal("10"),
-		ClipEnabled:       ui.NewSignal(false),
-		ClipMode:          ui.NewSignal("cut"),
-		ClipStart:         ui.NewSignal(""),
-		ClipEnd:           ui.NewSignal(""),
-		ClipUseCopy:       ui.NewSignal(true),
-		AvsVideoPath:      ui.NewSignal(""),
-		AvsAudioPath:      ui.NewSignal(""),
-		AvsSubtitlePath:   ui.NewSignal(""),
-		AvsSubtitleMode:   ui.NewSignal("embed"),
-		AvsSubtitleLang:   ui.NewSignal("chi"),
-		AvsReplaceAudio:   ui.NewSignal(true),
-		MergeFiles:        ui.NewSignalFunc([]string{}, slices.Equal[[]string]),
-		MergeMode:         ui.NewSignal("ts_concat"),
-		MergeTargetRes:    ui.NewSignal(""),
-		MergeTargetFPS:    ui.NewSignal(""),
-		MergeIntroPath:    ui.NewSignal(""),
-		MergeOutroPath:    ui.NewSignal(""),
-		CustomInputPath:   ui.NewSignal(""),
-		CustomRawArgs:     ui.NewSignal("-c:v libx264 -crf 23 -c:a aac"),
-		CustomOutputExt:   ui.NewSignal(".mp4"),
-		ACInputPath:       ui.NewSignal(""),
-		ACEditMethod:      ui.NewSignal("audio"),
-		ACThreshold:       ui.NewSignal("0.04"),
-		ACMargin:          ui.NewSignal("0.2s"),
-		ACWhenSilent:      ui.NewSignal("cut"),
-		ACWhenNormal:      ui.NewSignal("nil"),
-		ACVideoCodec:      ui.NewSignal(""),
-		ACAudioCodec:      ui.NewSignal(""),
-		ACCRF:             ui.NewSignal(""),
-		ACFrameRate:       ui.NewSignal(""),
-		ACResolution:      ui.NewSignal(""),
-		ACFaststart:       ui.NewSignal(true),
-		ACNoCache:         ui.NewSignal(false),
+		Page:                ui.NewSignal("queue"),
+		ConfigTab:           ui.NewSignal("transcode"),
+		Language:            ui.NewSignal(lang),
+		Theme:               ui.NewSignal(theme),
+		ToastMsg:            ui.NewSignal(""),
+		Revision:            ui.NewSignal(0),
+		LogTaskID:           ui.NewSignal(""),
+		DragHover:           ui.NewSignal(false),
+		KeepAwakeActive:     ui.NewSignal(false),
+		QueueFilter:         ui.NewSignal("all"),
+		QueueSearch:         ui.NewSignal(""),
+		SelectedTaskIDs:     ui.NewSignalFunc([]string{}, slices.Equal[[]string]),
+		uiCtx:               ui.Current(),
+		Queue:               q,
+		FFmpegPath:          ui.NewSignal(settings.FFmpegPath),
+		FFprobePath:         ui.NewSignal(settings.FFprobePath),
+		AutoEditorPath:      ui.NewSignal(settings.AutoEditorPath),
+		DefaultOutputDir:    ui.NewSignal(settings.DefaultOutputDir),
+		MaxWorkersText:      ui.NewSignal(strconv.Itoa(settings.MaxWorkers)),
+		DoctorSummary:       ui.NewSignal(""),
+		KeepAwakeEnabled:    ui.NewSignal(true),
+		NotifyOnDone:        ui.NewSignal(true),
+		PresetRevision:      ui.NewSignal(0),
+		SelectedPreset:      ui.NewSignal("builtin-h264-balanced"),
+		ShowSavePreset:      ui.NewSignal(false),
+		NewPresetName:       ui.NewSignal(""),
+		NewPresetDesc:       ui.NewSignal(""),
+		ConfirmDeletePreset: ui.NewSignal(false),
+		VideoCodec:          ui.NewSignal("libx264"),
+		AudioCodec:          ui.NewSignal("aac"),
+		QualityMode:         ui.NewSignal("crf"),
+		QualityValue:        ui.NewSignal("23"),
+		SpeedPreset:         ui.NewSignal("medium"),
+		Resolution:          ui.NewSignal(""),
+		Framerate:           ui.NewSignal(""),
+		VideoBitrate:        ui.NewSignal(""),
+		AudioBitrate:        ui.NewSignal("192k"),
+		PixelFormat:         ui.NewSignal("yuv420p"),
+		OutputExtension:     ui.NewSignal(".mp4"),
+		MaxBitrate:          ui.NewSignal(""),
+		Bufsize:             ui.NewSignal(""),
+		StripMetadata:       ui.NewSignal(false),
+		NoUpscale:           ui.NewSignal(false),
+		TargetSizeMB:        ui.NewSignal("25"),
+		CalcDurationSec:     ui.NewSignal(""),
+		CalcBitrateValue:    ui.NewSignal(""),
+		CalcResultText:      ui.NewSignal(""),
+		PreviewRunning:      ui.NewSignal(false),
+		PreviewLastPath:     ui.NewSignal(""),
+		ProbePath:           ui.NewSignal(""),
+		ProbeLoading:        ui.NewSignal(false),
+		ProbeError:          ui.NewSignal(""),
+		ProbeViewMode:       ui.NewSignal("parsed"),
+		ProbeRevision:       ui.NewSignal(0),
+		Rotate:              ui.NewSignal(""),
+		AspectConvert:       ui.NewSignal(""),
+		TargetResolution:    ui.NewSignal(""),
+		BgImagePath:         ui.NewSignal(""),
+		Crop:                ui.NewSignal(""),
+		Volume:              ui.NewSignal(""),
+		AudioNormalize:      ui.NewSignal(false),
+		TargetLoudness:      ui.NewSignal("-16"),
+		TruePeak:            ui.NewSignal("-1"),
+		LRA:                 ui.NewSignal("11"),
+		Speed:               ui.NewSignal(""),
+		WatermarkPath:       ui.NewSignal(""),
+		WatermarkPosition:   ui.NewSignal("bottom-right"),
+		WatermarkMargin:     ui.NewSignal("10"),
+		ClipEnabled:         ui.NewSignal(false),
+		ClipMode:            ui.NewSignal("cut"),
+		ClipStart:           ui.NewSignal(""),
+		ClipEnd:             ui.NewSignal(""),
+		ClipUseCopy:         ui.NewSignal(true),
+		AvsVideoPath:        ui.NewSignal(""),
+		AvsAudioPath:        ui.NewSignal(""),
+		AvsSubtitlePath:     ui.NewSignal(""),
+		AvsSubtitleMode:     ui.NewSignal("embed"),
+		AvsSubtitleLang:     ui.NewSignal("chi"),
+		AvsReplaceAudio:     ui.NewSignal(true),
+		MergeFiles:          ui.NewSignalFunc([]string{}, slices.Equal[[]string]),
+		MergeMode:           ui.NewSignal("ts_concat"),
+		MergeTargetRes:      ui.NewSignal(""),
+		MergeTargetFPS:      ui.NewSignal(""),
+		MergeIntroPath:      ui.NewSignal(""),
+		MergeOutroPath:      ui.NewSignal(""),
+		CustomInputPath:     ui.NewSignal(""),
+		CustomRawArgs:       ui.NewSignal("-c:v libx264 -crf 23 -c:a aac"),
+		CustomOutputExt:     ui.NewSignal(".mp4"),
+		ACInputPath:         ui.NewSignal(""),
+		ACEditMethod:        ui.NewSignal("audio"),
+		ACThreshold:         ui.NewSignal("0.04"),
+		ACMargin:            ui.NewSignal("0.2s"),
+		ACWhenSilent:        ui.NewSignal("cut"),
+		ACWhenNormal:        ui.NewSignal("nil"),
+		ACVideoCodec:        ui.NewSignal(""),
+		ACAudioCodec:        ui.NewSignal(""),
+		ACCRF:               ui.NewSignal(""),
+		ACFrameRate:         ui.NewSignal(""),
+		ACResolution:        ui.NewSignal(""),
+		ACFaststart:         ui.NewSignal(true),
+		ACNoCache:           ui.NewSignal(false),
 	}
 
 	st.Manager = runner.NewManager(q, settings.MaxWorkers, func() {
@@ -418,6 +469,46 @@ func (s *AppState) RefreshDoctor() {
 	s.DoctorSummary.Set(strings.Join(parts, " · "))
 }
 
+// OnVideoCodecChange syncs dependent transcode fields when the user picks a video encoder.
+func (s *AppState) OnVideoCodecChange(codec string) {
+	c := strings.ToLower(strings.TrimSpace(codec))
+	if c == "copy" || c == "none" {
+		s.QualityMode.Set("")
+		s.QualityValue.Set("")
+		s.SpeedPreset.Set("")
+		s.Resolution.Set("")
+		s.Framerate.Set("")
+		s.VideoBitrate.Set("")
+		s.PixelFormat.Set("")
+		s.MaxBitrate.Set("")
+		s.Bufsize.Set("")
+		return
+	}
+	if mode, val := recommendedQualityForCodec(c); mode != "" {
+		s.QualityMode.Set(mode)
+		s.QualityValue.Set(val)
+	}
+}
+
+// OnAudioCodecChange clears audio bitrate when switching to copy or none.
+func (s *AppState) OnAudioCodecChange(codec string) {
+	c := strings.ToLower(strings.TrimSpace(codec))
+	if c == "copy" || c == "none" {
+		s.AudioBitrate.Set("")
+	} else if strings.TrimSpace(s.AudioBitrate.Get()) == "" && c != "flac" && c != "alac" {
+		s.AudioBitrate.Set("192k")
+	}
+}
+
+// EnableQuickRemux switches both video and audio streams to lossless copy.
+func (s *AppState) EnableQuickRemux() {
+	s.VideoCodec.Set("copy")
+	s.AudioCodec.Set("copy")
+	s.OnVideoCodecChange("copy")
+	s.OnAudioCodecChange("copy")
+	s.ToastMsg.Set(s.T("已切换为无损换封装模式 (-c:v copy -c:a copy)", "Switched to lossless Remux mode (-c copy)"))
+}
+
 // ApplyPreset loads a preset's TaskConfig into the active UI signals.
 func (s *AppState) ApplyPreset(id string) {
 	p, err := preset.Get(id)
@@ -425,6 +516,7 @@ func (s *AppState) ApplyPreset(id string) {
 		return
 	}
 	s.SelectedPreset.Set(id)
+	s.ConfirmDeletePreset.Set(false)
 	tc := p.Config.Transcode
 	s.VideoCodec.Set(tc.VideoCodec)
 	s.AudioCodec.Set(tc.AudioCodec)
@@ -440,10 +532,310 @@ func (s *AppState) ApplyPreset(id string) {
 	s.VideoBitrate.Set(tc.VideoBitrate)
 	s.AudioBitrate.Set(tc.AudioBitrate)
 	s.PixelFormat.Set(tc.PixelFormat)
+	s.MaxBitrate.Set(tc.MaxBitrate)
+	s.Bufsize.Set(tc.Bufsize)
+	s.StripMetadata.Set(tc.StripMetadata)
+	s.NoUpscale.Set(tc.NoUpscale)
 	if tc.OutputExtension != "" {
 		s.OutputExtension.Set(tc.OutputExtension)
 	}
 	s.ToastMsg.Set(s.T("已应用预设: ", "Applied preset: ") + p.Name)
+}
+
+// SaveCurrentPreset persists the current Transcode/Filter/Clip config as a custom user preset.
+func (s *AppState) SaveCurrentPreset() {
+	name := strings.TrimSpace(s.NewPresetName.Get())
+	if name == "" {
+		s.ToastMsg.Set(s.T("请输入预设名称", "Please enter a preset name"))
+		return
+	}
+	id := fmt.Sprintf("custom-%d", time.Now().UnixMilli())
+	p := model.Preset{
+		ID:          id,
+		Name:        name,
+		Description: strings.TrimSpace(s.NewPresetDesc.Get()),
+		Config:      s.CurrentConfig(),
+		IsDefault:   false,
+	}
+	if err := preset.Save(p); err != nil {
+		s.ToastMsg.Set(s.T("保存预设失败: ", "Failed to save preset: ") + err.Error())
+		return
+	}
+	s.SelectedPreset.Set(id)
+	s.NewPresetName.Set("")
+	s.NewPresetDesc.Set("")
+	s.ShowSavePreset.Set(false)
+	s.PresetRevision.Update(func(v int) int { return v + 1 })
+	s.ToastMsg.Set(s.T("已保存自定义预设: ", "Saved custom preset: ") + name)
+}
+
+// DeleteSelectedPreset deletes the currently selected custom preset (protects built-ins).
+func (s *AppState) DeleteSelectedPreset() {
+	id := s.SelectedPreset.Get()
+	if err := preset.Delete(id); err != nil {
+		s.ToastMsg.Set(s.T("无法删除预设: ", "Cannot delete preset: ") + err.Error())
+		s.ConfirmDeletePreset.Set(false)
+		return
+	}
+	s.ConfirmDeletePreset.Set(false)
+	s.SelectedPreset.Set("builtin-h264-balanced")
+	s.PresetRevision.Update(func(v int) int { return v + 1 })
+	s.ToastMsg.Set(s.T("已删除自定义预设", "Deleted custom preset"))
+}
+
+// CalculateTargetBitrate computes recommended video bitrate from TargetSizeMB and duration.
+func (s *AppState) CalculateTargetBitrate() {
+	mb, err := strconv.ParseFloat(strings.TrimSpace(s.TargetSizeMB.Get()), 64)
+	if err != nil || mb <= 0 {
+		s.ToastMsg.Set(s.T("请输入有效的目标体积 (MB)", "Enter a valid target size in MB"))
+		return
+	}
+	dur, err := strconv.ParseFloat(strings.TrimSpace(s.CalcDurationSec.Get()), 64)
+	if err != nil || dur <= 0 {
+		// Fall back to first queued task with a known duration
+		for _, t := range s.Queue.List() {
+			if t.DurationSeconds > 0 {
+				dur = t.DurationSeconds
+				s.CalcDurationSec.Set(fmt.Sprintf("%.1f", dur))
+				break
+			}
+		}
+	}
+	if dur <= 0 {
+		s.ToastMsg.Set(s.T("请输入视频时长（秒）或先导入文件到队列", "Enter duration (seconds) or import a file first"))
+		return
+	}
+
+	audioKbps := parseBitrateKbps(s.AudioBitrate.Get())
+	if strings.EqualFold(strings.TrimSpace(s.AudioCodec.Get()), "none") {
+		audioKbps = 0
+	} else if audioKbps == 0 {
+		audioKbps = 128
+	}
+
+	// Reserve 5% container muxing overhead so output stays safely under the target cap.
+	totalKbps := (mb * 8192.0 * 0.95) / dur
+	videoKbps := int(totalKbps - audioKbps)
+	if videoKbps < 100 {
+		videoKbps = 100
+	}
+	val := fmt.Sprintf("%dk", videoKbps)
+	s.CalcBitrateValue.Set(val)
+	s.CalcResultText.Set(fmt.Sprintf(
+		s.T("目标 %.1f MB / %.1fs（音频 %.0fk，含 5%% 封装余量）→ 推荐视频码率 %s", "Target %.1f MB / %.1fs (audio %.0fk, 5%% overhead) → Video bitrate %s"),
+		mb, dur, audioKbps, val,
+	))
+}
+
+// ApplyCalculatedBitrate writes the calculated bitrate into VideoBitrate and clears CRF/CQ mode.
+func (s *AppState) ApplyCalculatedBitrate() {
+	val := strings.TrimSpace(s.CalcBitrateValue.Get())
+	if val == "" {
+		s.CalculateTargetBitrate()
+		val = strings.TrimSpace(s.CalcBitrateValue.Get())
+	}
+	if val == "" {
+		return
+	}
+	s.VideoBitrate.Set(val)
+	s.QualityMode.Set("")
+	s.QualityValue.Set("")
+	s.ToastMsg.Set(s.T("已应用反算视频码率: ", "Applied calculated video bitrate: ") + val)
+}
+
+func parseBitrateKbps(raw string) float64 {
+	raw = strings.TrimSpace(strings.ToLower(raw))
+	if raw == "" {
+		return 0
+	}
+	mult := 1.0
+	switch {
+	case strings.HasSuffix(raw, "m"):
+		mult = 1000.0
+		raw = strings.TrimSuffix(raw, "m")
+	case strings.HasSuffix(raw, "k"):
+		raw = strings.TrimSuffix(raw, "k")
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || v < 0 {
+		return 0
+	}
+	return v * mult
+}
+
+// RunPreviewClip encodes a 15-second preview sample using the active config and opens it.
+func (s *AppState) RunPreviewClip(samplePath string) {
+	if s.PreviewRunning.Get() {
+		return
+	}
+	if strings.TrimSpace(samplePath) == "" {
+		for _, t := range s.Queue.List() {
+			if t.FilePath != "" {
+				samplePath = t.FilePath
+				break
+			}
+		}
+	}
+	if strings.TrimSpace(samplePath) == "" {
+		s.ToastMsg.Set(s.T("请先导入至少一个媒体文件或手动选择试压样本", "Import a media file or pick a sample file first"))
+		return
+	}
+
+	ffBin, _ := ffmpeg.ResolveBinary("ffmpeg", s.FFmpegPath.Get())
+	if ffBin == "" {
+		s.ToastMsg.Set(s.T("未找到 FFmpeg 可执行文件", "FFmpeg binary not found"))
+		return
+	}
+
+	cfg := s.CurrentConfig()
+	ext := cfg.Transcode.OutputExtension
+	if ext == "" {
+		ext = ".mp4"
+	}
+	if !strings.HasPrefix(ext, ".") {
+		ext = "." + ext
+	}
+	cfg.Clip = &model.ClipConfig{
+		ClipMode:          "cut",
+		StartTime:         "0:00:00.000",
+		EndTimeOrDuration: "0:00:15.000",
+		UseCopyCodec:      strings.EqualFold(cfg.Transcode.VideoCodec, "copy"),
+	}
+
+	outPath := filepath.Join(os.TempDir(), fmt.Sprintf("ff-intelligent-preview-%d%s", time.Now().Unix(), ext))
+	build, buildErr := ffmpeg.BuildCommandWithDuration(ffBin, samplePath, outPath, cfg, 0, false)
+	if buildErr != nil {
+		s.ToastMsg.Set(s.T("试压配置校验失败: ", "Preview validation failed: ") + buildErr.Error())
+		return
+	}
+
+	s.PreviewRunning.Set(true)
+	s.ToastMsg.Set(s.T("正在后台试压 15 秒样片…", "Encoding 15s preview sample..."))
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		_, runErr := runner.RunSingle(ctx, build, 15, nil)
+		s.PostUI(func() {
+			s.PreviewRunning.Set(false)
+			if runErr != nil {
+				s.ToastMsg.Set(s.T("15 秒试压失败: ", "15s preview failed: ") + runErr.Error())
+				return
+			}
+			s.PreviewLastPath.Set(outPath)
+			s.OpenOutputFile(outPath)
+			s.ToastMsg.Set(s.T("15 秒试压完成，已打开样片", "15s preview ready and opened"))
+		})
+	}()
+}
+
+// ProbeResult returns the latest DetailedMediaInfo snapshot safely.
+func (s *AppState) ProbeResult() *ffmpeg.DetailedMediaInfo {
+	s.probeMu.RLock()
+	defer s.probeMu.RUnlock()
+	return s.probeResult
+}
+
+// InspectFile runs ffprobe on path asynchronously and populates the Media Inspector panel.
+func (s *AppState) InspectFile(path string) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return
+	}
+	s.ProbePath.Set(path)
+	s.ProbeError.Set("")
+	fpBin, _ := ffmpeg.ResolveBinary("ffprobe", s.FFprobePath.Get())
+	if fpBin == "" {
+		s.ProbeError.Set(s.T("未找到 ffprobe 可执行文件", "ffprobe binary not found"))
+		return
+	}
+	s.ProbeLoading.Set(true)
+	go func() {
+		det, err := ffmpeg.ProbeDetailed(context.Background(), fpBin, path)
+		s.PostUI(func() {
+			s.ProbeLoading.Set(false)
+			if err != nil {
+				s.ProbeError.Set(err.Error())
+				return
+			}
+			s.probeMu.Lock()
+			s.probeResult = &det
+			s.probeMu.Unlock()
+			s.ProbeRevision.Update(func(v int) int { return v + 1 })
+			if det.Summary.DurationSeconds > 0 {
+				s.CalcDurationSec.Set(fmt.Sprintf("%.1f", det.Summary.DurationSeconds))
+			}
+			s.ToastMsg.Set(s.T("已完成媒体流探测", "Media probe completed"))
+		})
+	}()
+}
+
+// ToggleTaskSelected toggles a task ID in SelectedTaskIDs.
+func (s *AppState) ToggleTaskSelected(id string) {
+	cur := append([]string(nil), s.SelectedTaskIDs.Get()...)
+	if idx := slices.Index(cur, id); idx >= 0 {
+		cur = append(cur[:idx], cur[idx+1:]...)
+	} else {
+		cur = append(cur, id)
+	}
+	s.SelectedTaskIDs.Set(cur)
+}
+
+// IsTaskSelected reports whether id is currently checked for batch operations.
+func (s *AppState) IsTaskSelected(id string) bool {
+	return slices.Contains(s.SelectedTaskIDs.Get(), id)
+}
+
+// ClearTaskSelection unchecks all selected tasks.
+func (s *AppState) ClearTaskSelection() {
+	s.SelectedTaskIDs.Set([]string{})
+}
+
+// BatchStartSelected starts all selected pending tasks with current config.
+func (s *AppState) BatchStartSelected() {
+	ids := s.SelectedTaskIDs.Get()
+	cfg := s.CurrentConfig()
+	started := 0
+	for _, id := range ids {
+		if t, ok := s.Queue.Get(id); ok && t.State == model.StatePending {
+			if err := s.Manager.StartTask(id, cfg); err == nil {
+				started++
+			}
+		}
+	}
+	s.ClearTaskSelection()
+	s.ToastMsg.Set(fmt.Sprintf(s.T("已启动 %d 个选中任务", "Started %d selected tasks"), started))
+}
+
+// BatchApplyConfigSelected updates the pending TaskConfig of all selected pending tasks.
+func (s *AppState) BatchApplyConfigSelected() {
+	ids := s.SelectedTaskIDs.Get()
+	cfg := s.CurrentConfig()
+	updated := 0
+	for _, id := range ids {
+		if t, ok := s.Queue.Get(id); ok && t.State == model.StatePending {
+			t.Config = cfg
+			updated++
+		}
+	}
+	s.Bump()
+	s.ToastMsg.Set(fmt.Sprintf(s.T("已将当前配置套用到 %d 个等待任务", "Applied config to %d pending tasks"), updated))
+}
+
+// BatchRemoveSelected removes all selected non-running tasks.
+func (s *AppState) BatchRemoveSelected() {
+	ids := append([]string(nil), s.SelectedTaskIDs.Get()...)
+	removed := 0
+	for _, id := range ids {
+		if t, ok := s.Queue.Get(id); ok && t.State != model.StateRunning {
+			if err := s.Queue.Remove(id); err == nil {
+				removed++
+			}
+		}
+	}
+	s.ClearTaskSelection()
+	s.Bump()
+	s.ToastMsg.Set(fmt.Sprintf(s.T("已移除 %d 个选中任务", "Removed %d selected tasks"), removed))
 }
 
 // CurrentConfig assembles a TaskConfig snapshot from all active transcode/filter/clip signals.
@@ -477,6 +869,10 @@ func (s *AppState) CurrentConfig() model.TaskConfig {
 			QualityValue:    qv,
 			Preset:          strings.TrimSpace(s.SpeedPreset.Get()),
 			PixelFormat:     strings.TrimSpace(s.PixelFormat.Get()),
+			MaxBitrate:      strings.TrimSpace(s.MaxBitrate.Get()),
+			Bufsize:         strings.TrimSpace(s.Bufsize.Get()),
+			StripMetadata:   s.StripMetadata.Get(),
+			NoUpscale:       s.NoUpscale.Get(),
 		},
 		Filters: model.FilterConfig{
 			Rotate:            strings.TrimSpace(s.Rotate.Get()),
@@ -511,18 +907,18 @@ func (s *AppState) CurrentConfig() model.TaskConfig {
 func (s *AppState) CurrentAutoEditorParams() autoeditor.Params {
 	fast := s.ACFaststart.Get()
 	return autoeditor.Params{
-		Edit:         strings.TrimSpace(s.ACEditMethod.Get()),
-		Threshold:    strings.TrimSpace(s.ACThreshold.Get()),
-		Margin:       strings.TrimSpace(s.ACMargin.Get()),
-		WhenSilent:   strings.TrimSpace(s.ACWhenSilent.Get()),
-		WhenNormal:   strings.TrimSpace(s.ACWhenNormal.Get()),
-		VideoCodec:   strings.TrimSpace(s.ACVideoCodec.Get()),
-		AudioCodec:   strings.TrimSpace(s.ACAudioCodec.Get()),
-		CRF:          strings.TrimSpace(s.ACCRF.Get()),
-		FrameRate:    strings.TrimSpace(s.ACFrameRate.Get()),
-		Resolution:   strings.TrimSpace(s.ACResolution.Get()),
-		Faststart:    &fast,
-		NoCache:      s.ACNoCache.Get(),
+		Edit:       strings.TrimSpace(s.ACEditMethod.Get()),
+		Threshold:  strings.TrimSpace(s.ACThreshold.Get()),
+		Margin:     strings.TrimSpace(s.ACMargin.Get()),
+		WhenSilent: strings.TrimSpace(s.ACWhenSilent.Get()),
+		WhenNormal: strings.TrimSpace(s.ACWhenNormal.Get()),
+		VideoCodec: strings.TrimSpace(s.ACVideoCodec.Get()),
+		AudioCodec: strings.TrimSpace(s.ACAudioCodec.Get()),
+		CRF:        strings.TrimSpace(s.ACCRF.Get()),
+		FrameRate:  strings.TrimSpace(s.ACFrameRate.Get()),
+		Resolution: strings.TrimSpace(s.ACResolution.Get()),
+		Faststart:  &fast,
+		NoCache:    s.ACNoCache.Get(),
 	}
 }
 
@@ -543,6 +939,9 @@ func (s *AppState) AddFiles(files []string) {
 				if info, err := ffmpeg.Probe(context.Background(), fpBin, path); err == nil {
 					s.PostUI(func() {
 						task.DurationSeconds = info.DurationSeconds
+						if strings.TrimSpace(s.CalcDurationSec.Get()) == "" && info.DurationSeconds > 0 {
+							s.CalcDurationSec.Set(fmt.Sprintf("%.1f", info.DurationSeconds))
+						}
 						s.Bump()
 					})
 				}

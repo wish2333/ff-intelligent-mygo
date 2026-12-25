@@ -161,3 +161,92 @@ func TestImportFilesCompletedMetricsAndFilters(t *testing.T) {
 		t.Fatalf("expected reordered merge files [/tmp/b.mp4 /tmp/a.mp4], got: %v", got)
 	}
 }
+
+func TestP0P1P2UXFeatures(t *testing.T) {
+	var st *AppState
+	tt := ui.NewTester(func() {
+		st = NewAppState()
+		st.ApplyTheme(st.Theme.Get())
+		renderShell(st)
+	}, 1220, 780)
+
+	// P0: Encoder intelligence + Quick Remux + Custom codec free-text
+	if err := tt.Click("命令配置"); err != nil {
+		t.Fatalf("click 命令配置 failed: %v", err)
+	}
+	st.PostUI(func() {
+		st.VideoCodec.Set("libx265")
+		st.OnVideoCodecChange("libx265")
+	})
+	tt.Frame()
+	if st.QualityMode.Get() != "crf" || st.QualityValue.Get() != "26" {
+		t.Fatalf("expected libx265 auto-quality crf/26, got %s/%s", st.QualityMode.Get(), st.QualityValue.Get())
+	}
+
+	st.PostUI(func() {
+		st.EnableQuickRemux()
+	})
+	tt.Frame()
+	if st.VideoCodec.Get() != "copy" || st.AudioCodec.Get() != "copy" || st.QualityMode.Get() != "" {
+		t.Fatalf("expected Quick Remux to set copy/copy and clear quality mode")
+	}
+
+	// P1: Target File Size MB Calculator
+	if err := tt.Click("目标体积与试压"); err != nil {
+		t.Fatalf("click 目标体积与试压 failed: %v", err)
+	}
+	st.PostUI(func() {
+		st.VideoCodec.Set("libx264")
+		st.AudioCodec.Set("aac")
+		st.AudioBitrate.Set("128k")
+		st.TargetSizeMB.Set("25")
+		st.CalcDurationSec.Set("100")
+		st.CalculateTargetBitrate()
+		st.ApplyCalculatedBitrate()
+	})
+	tt.Frame()
+	if st.VideoBitrate.Get() == "" || st.QualityMode.Get() != "" {
+		t.Fatalf("expected calculated video bitrate applied and QualityMode cleared, got bitrate=%q qm=%q", st.VideoBitrate.Get(), st.QualityMode.Get())
+	}
+
+	// P1: Media Inspector renders on Custom Command page
+	if err := tt.Click("自定义命令"); err != nil {
+		t.Fatalf("click 自定义命令 failed: %v", err)
+	}
+	if !tt.HasText("媒体信息探测器 (ffprobe)") {
+		t.Fatalf("expected Media Inspector panel on Custom Command page")
+	}
+
+	// P2: Queue reordering + Multi-select + Running ETA display
+	if err := tt.Click("任务队列"); err != nil {
+		t.Fatalf("click 任务队列 failed: %v", err)
+	}
+	st.PostUI(func() {
+		st.AddFiles([]string{"/tmp/first.mp4", "/tmp/second.mp4"})
+		tasks := st.Queue.List()
+		n := len(tasks)
+		if n >= 2 {
+			idSecond := tasks[n-1].ID
+			st.Queue.MoveTask(idSecond, -1)
+			st.ToggleTaskSelected(idSecond)
+			tasks[n-2].SetProgress(model.TaskProgress{
+				Percent:            50,
+				CurrentSeconds:     30,
+				TotalSeconds:       60,
+				Speed:              "2.0x",
+				EstimatedRemaining: "15s",
+			})
+			_, _ = tasks[n-2].Transition(model.StateRunning)
+			st.Bump()
+		}
+	})
+	tt.Frame()
+
+	joined := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(joined, "剩余 15s") {
+		t.Fatalf("expected ETA display '剩余 15s' in running task row, got: %s", joined)
+	}
+	if !strings.Contains(joined, "已选 1 项") {
+		t.Fatalf("expected multi-select batch strip '已选 1 项', got: %s", joined)
+	}
+}

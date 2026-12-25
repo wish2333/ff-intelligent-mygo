@@ -64,6 +64,13 @@ func ParseProgressLine(line string, totalSeconds float64) (model.TaskProgress, b
 	}
 	if sm := speedRe.FindStringSubmatch(line); len(sm) == 2 {
 		p.Speed = sm[1]
+		if totalSeconds > 0 && cur < totalSeconds {
+			spdStr := strings.TrimSuffix(sm[1], "x")
+			if spd, err := strconv.ParseFloat(spdStr, 64); err == nil && spd > 0.01 {
+				remSec := (totalSeconds - cur) / spd
+				p.EstimatedRemaining = formatETASeconds(remSec)
+			}
+		}
 	}
 	if fm := fpsRe.FindStringSubmatch(line); len(fm) == 2 {
 		p.FPS = fm[1]
@@ -72,6 +79,23 @@ func ParseProgressLine(line string, totalSeconds float64) (model.TaskProgress, b
 		p.Frame, _ = strconv.Atoi(frm[1])
 	}
 	return p, true
+}
+
+func formatETASeconds(sec float64) string {
+	total := int(sec + 0.5)
+	if total < 1 {
+		return "<1s"
+	}
+	h := total / 3600
+	m := (total % 3600) / 60
+	s := total % 60
+	if h > 0 {
+		return fmt.Sprintf("%dh%02dm%02ds", h, m, s)
+	}
+	if m > 0 {
+		return fmt.Sprintf("%dm%02ds", m, s)
+	}
+	return fmt.Sprintf("%ds", s)
 }
 
 // RunSingle executes one FFmpeg build result synchronously with context cancellation,

@@ -97,6 +97,7 @@ var (
 	bitrateRe    = regexp.MustCompile(`^\d+[kKMGT]?$`)
 	cropRe       = regexp.MustCompile(`^\d+:\d+:\d+:\d+$`)
 	resolutionRe = regexp.MustCompile(`^\d+x\d+$`)
+	identRe      = regexp.MustCompile(`^[a-zA-Z0-9_.\-]+$`)
 )
 
 // ValidateConfigDetailed performs complete single-field and cross-field validation
@@ -113,15 +114,23 @@ func ValidateConfigDetailed(cfg model.TaskConfig, ctx ValidationContext) Validat
 	tc := cfg.Transcode
 	fc := cfg.Filters
 
-	// Transcode validations
-	if tc.VideoCodec != "" && !ValidVideoCodecs[strings.ToLower(tc.VideoCodec)] {
-		addErr("video_codec", fmt.Sprintf("Invalid video codec: %s", tc.VideoCodec))
+	// Transcode validations (custom valid FFmpeg identifiers emit a warning rather than hard-blocking)
+	if tc.VideoCodec != "" {
+		if !identRe.MatchString(tc.VideoCodec) {
+			addErr("video_codec", fmt.Sprintf("Invalid video codec: %s", tc.VideoCodec))
+		} else if !ValidVideoCodecs[strings.ToLower(tc.VideoCodec)] {
+			addWarn("video_codec", fmt.Sprintf("Custom video codec: %s (ensure your FFmpeg supports it)", tc.VideoCodec))
+		}
 	}
 	if tc.VideoBitrate != "" && !bitrateRe.MatchString(tc.VideoBitrate) {
 		addErr("video_bitrate", fmt.Sprintf("Invalid video bitrate format: %s", tc.VideoBitrate))
 	}
-	if tc.AudioCodec != "" && !ValidAudioCodecs[strings.ToLower(tc.AudioCodec)] {
-		addErr("audio_codec", fmt.Sprintf("Invalid audio codec: %s", tc.AudioCodec))
+	if tc.AudioCodec != "" {
+		if !identRe.MatchString(tc.AudioCodec) {
+			addErr("audio_codec", fmt.Sprintf("Invalid audio codec: %s", tc.AudioCodec))
+		} else if !ValidAudioCodecs[strings.ToLower(tc.AudioCodec)] {
+			addWarn("audio_codec", fmt.Sprintf("Custom audio codec: %s (ensure your FFmpeg supports it)", tc.AudioCodec))
+		}
 	}
 	if tc.AudioBitrate != "" && !bitrateRe.MatchString(tc.AudioBitrate) {
 		addErr("audio_bitrate", fmt.Sprintf("Invalid audio bitrate format: %s", tc.AudioBitrate))
@@ -142,14 +151,25 @@ func ValidateConfigDetailed(cfg model.TaskConfig, ctx ValidationContext) Validat
 			}
 		}
 	}
-	if tc.Preset != "" && !ValidPresets[tc.Preset] {
-		addErr("preset", fmt.Sprintf("Invalid preset: %s", tc.Preset))
+	if tc.Preset != "" {
+		if !identRe.MatchString(tc.Preset) {
+			addErr("preset", fmt.Sprintf("Invalid preset: %s", tc.Preset))
+		} else if !ValidPresets[tc.Preset] {
+			addWarn("preset", fmt.Sprintf("Custom speed preset: %s", tc.Preset))
+		}
 	}
-	if tc.PixelFormat != "" && !ValidPixelFormats[tc.PixelFormat] {
-		addErr("pixel_format", fmt.Sprintf("Invalid pixel format: %s", tc.PixelFormat))
+	if tc.PixelFormat != "" {
+		if !identRe.MatchString(tc.PixelFormat) {
+			addErr("pixel_format", fmt.Sprintf("Invalid pixel format: %s", tc.PixelFormat))
+		} else if !ValidPixelFormats[tc.PixelFormat] {
+			addWarn("pixel_format", fmt.Sprintf("Custom pixel format: %s", tc.PixelFormat))
+		}
 	}
 	if tc.MaxBitrate != "" && !bitrateRe.MatchString(tc.MaxBitrate) {
 		addErr("max_bitrate", fmt.Sprintf("Invalid max bitrate format: %s", tc.MaxBitrate))
+	}
+	if tc.Bufsize != "" && !bitrateRe.MatchString(tc.Bufsize) {
+		addErr("bufsize", fmt.Sprintf("Invalid bufsize format: %s", tc.Bufsize))
 	}
 	if tc.Resolution != "" && !resolutionRe.MatchString(tc.Resolution) {
 		addErr("resolution", fmt.Sprintf("Invalid resolution format (expected WxH): %s", tc.Resolution))
@@ -446,6 +466,9 @@ func buildTranscodeArgs(tc model.TranscodeConfig) []string {
 		}
 		args = append(args, "-maxrate", tc.MaxBitrate, "-bufsize", buf)
 	}
+	if tc.StripMetadata {
+		args = append(args, "-map_metadata", "-1")
+	}
 	return args
 }
 
@@ -472,7 +495,13 @@ func buildFilterSegments(tc model.TranscodeConfig, fc model.FilterConfig) (vfSeg
 		})
 	}
 	if tc.Resolution != "" && resolutionRe.MatchString(tc.Resolution) {
-		items = append(items, filterItem{priority: 20, vf: []string{"scale=" + strings.ReplaceAll(tc.Resolution, "x", ":")}})
+		if tc.NoUpscale {
+			parts := strings.Split(tc.Resolution, "x")
+			scaleExpr := fmt.Sprintf("scale='min(%s,iw)':'min(%s,ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2", parts[0], parts[1])
+			items = append(items, filterItem{priority: 20, vf: []string{scaleExpr}})
+		} else {
+			items = append(items, filterItem{priority: 20, vf: []string{"scale=" + strings.ReplaceAll(tc.Resolution, "x", ":")}})
+		}
 	}
 	if fc.Rotate != "" && strings.HasPrefix(fc.Rotate, "transpose=") {
 		items = append(items, filterItem{priority: 30, vf: []string{fc.Rotate}})
