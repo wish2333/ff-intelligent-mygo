@@ -409,6 +409,15 @@ func renderTaskRow(st *AppState, task *model.Task, idx, total int, selected bool
 					} else if task.Config.CustomCommand != nil {
 						ui.Badge(st.T("自定义", "Custom"))
 					}
+					if task.HasCustomConfig {
+						ui.Box().Style(s.PaddingX(6), s.PaddingY(1), s.Radius(999), s.Background(s.Palette.Selection)).Children(func() {
+							ui.Text(st.T("独立配置", "Custom Config")).Style(s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
+						})
+					} else if task.HasCustomClip && task.Config.Clip != nil {
+						ui.Box().Style(s.PaddingX(6), s.PaddingY(1), s.Radius(999), s.Background(s.Palette.Selection)).Children(func() {
+							ui.Text(st.T("独立裁剪", "Custom Clip")).Style(s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
+						})
+					}
 				})
 
 				var metaParts []string
@@ -424,8 +433,16 @@ func renderTaskRow(st *AppState, task *model.Task, idx, total int, selected bool
 
 			statePill(st, task.State)
 
-			// Quick Inspect action (opens ffprobe Media Inspector)
+			// Quick Floating Preview, Per-Task Config & Inspect actions
 			if task.FilePath != "" {
+				ui.Button(st.T("预览", "Preview")).OnClick(func() {
+					st.OpenPreviewModal(task.FilePath, task.ID)
+				})
+				if task.State == model.StatePending {
+					ui.Button(st.T("配置", "Config")).OnClick(func() {
+						st.EditTaskConfig(task.ID)
+					})
+				}
 				ui.Button(st.T("探测", "Inspect")).OnClick(func() {
 					st.Page.Set("custom")
 					st.InspectFile(task.FilePath)

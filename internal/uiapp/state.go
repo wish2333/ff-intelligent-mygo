@@ -33,6 +33,8 @@ type AppState struct {
 	ConfigTab           *ui.Signal[string] // "transcode" | "filters" | "clip" | "tools"
 	ConfigSplitWidth    *ui.Signal[float32]
 	ConfigPreviewHidden *ui.Signal[bool]
+	EditingConfigTaskID *ui.Signal[string]
+	savedGlobalConfig   *model.TaskConfig
 	CmdPalette          *command.State
 	Language            *ui.Signal[string] // "zh-CN" | "en-US"
 	Theme               *ui.Signal[string] // "system" | "light" | "dark"
@@ -135,12 +137,36 @@ type AppState struct {
 	WatermarkPosition *ui.Signal[string]
 	WatermarkMargin   *ui.Signal[string]
 
-	// Clip Signals
-	ClipEnabled *ui.Signal[bool]
-	ClipMode    *ui.Signal[string]
-	ClipStart   *ui.Signal[string]
-	ClipEnd     *ui.Signal[string]
-	ClipUseCopy *ui.Signal[bool]
+	// Clip & Native Video Preview Signals
+	ClipEnabled          *ui.Signal[bool]
+	ClipMode             *ui.Signal[string]
+	ClipStart            *ui.Signal[string]
+	ClipEnd              *ui.Signal[string]
+	ClipUseCopy          *ui.Signal[bool]
+	ClipPreviewExpanded  *ui.Signal[bool]
+	ClipTargetTaskID     *ui.Signal[string]
+	PreviewVideoPath     *ui.Signal[string]
+	PreviewVideoError    *ui.Signal[string]
+	PreviewVideoDuration *ui.Signal[float64]
+	PreviewScrubSec      *ui.Signal[float64]
+	PreviewMuted         *ui.Signal[bool]
+	PreviewRate          *ui.Signal[float64]
+	ClipRangeStartSec    *ui.Signal[float64]
+	ClipRangeEndSec      *ui.Signal[float64]
+	PreviewPlayerRev     *ui.Signal[int]
+	previewPlayer        *ui.VideoPlayer
+
+	// Standalone Floating Video Preview Dialog Signals
+	PreviewModalOpen     *ui.Signal[bool]
+	PreviewModalPath     *ui.Signal[string]
+	PreviewModalTaskID   *ui.Signal[string]
+	PreviewModalError    *ui.Signal[string]
+	PreviewModalDuration *ui.Signal[float64]
+	PreviewModalScrubSec *ui.Signal[float64]
+	PreviewModalMuted    *ui.Signal[bool]
+	PreviewModalRate     *ui.Signal[float64]
+	PreviewModalRev      *ui.Signal[int]
+	modalPlayer          *ui.VideoPlayer
 
 	// AudioSubtitle (AvsMix) Signals
 	AvsVideoPath    *ui.Signal[string]
@@ -200,6 +226,7 @@ func NewAppState() *AppState {
 		ConfigTab:           ui.NewSignal("transcode"),
 		ConfigSplitWidth:    ui.NewSignal[float32](320),
 		ConfigPreviewHidden: ui.NewSignal(false),
+		EditingConfigTaskID: ui.NewSignal(""),
 		CmdPalette:          command.NewState(),
 		Language:            ui.NewSignal(lang),
 		Theme:               ui.NewSignal(theme),
@@ -276,11 +303,31 @@ func NewAppState() *AppState {
 		WatermarkPath:       ui.NewSignal(""),
 		WatermarkPosition:   ui.NewSignal("bottom-right"),
 		WatermarkMargin:     ui.NewSignal("10"),
-		ClipEnabled:         ui.NewSignal(false),
-		ClipMode:            ui.NewSignal("cut"),
-		ClipStart:           ui.NewSignal(""),
-		ClipEnd:             ui.NewSignal(""),
-		ClipUseCopy:         ui.NewSignal(true),
+		ClipEnabled:          ui.NewSignal(false),
+		ClipMode:             ui.NewSignal("cut"),
+		ClipStart:            ui.NewSignal(""),
+		ClipEnd:              ui.NewSignal(""),
+		ClipUseCopy:          ui.NewSignal(true),
+		ClipPreviewExpanded:  ui.NewSignal(false),
+		ClipTargetTaskID:     ui.NewSignal(""),
+		PreviewVideoPath:     ui.NewSignal(""),
+		PreviewVideoError:    ui.NewSignal(""),
+		PreviewVideoDuration: ui.NewSignal(0.0),
+		PreviewScrubSec:      ui.NewSignal(0.0),
+		PreviewMuted:         ui.NewSignal(false),
+		PreviewRate:          ui.NewSignal(1.0),
+		ClipRangeStartSec:    ui.NewSignal(0.0),
+		ClipRangeEndSec:      ui.NewSignal(0.0),
+		PreviewPlayerRev:     ui.NewSignal(0),
+		PreviewModalOpen:     ui.NewSignal(false),
+		PreviewModalPath:     ui.NewSignal(""),
+		PreviewModalTaskID:   ui.NewSignal(""),
+		PreviewModalError:    ui.NewSignal(""),
+		PreviewModalDuration: ui.NewSignal(0.0),
+		PreviewModalScrubSec: ui.NewSignal(0.0),
+		PreviewModalMuted:    ui.NewSignal(false),
+		PreviewModalRate:     ui.NewSignal(1.0),
+		PreviewModalRev:      ui.NewSignal(0),
 		AvsVideoPath:        ui.NewSignal(""),
 		AvsAudioPath:        ui.NewSignal(""),
 		AvsSubtitlePath:     ui.NewSignal(""),
@@ -762,6 +809,148 @@ func (s *AppState) EnableQuickRemux() {
 	s.OnVideoCodecChange("copy")
 	s.OnAudioCodecChange("copy")
 	s.Notify(s.T("已切换为无损换封装模式 (-c:v copy -c:a copy)", "Switched to lossless Remux mode (-c copy)"))
+}
+
+// LoadConfigIntoSignals populates transcode, filter, and clip signals from a TaskConfig snapshot.
+func (s *AppState) LoadConfigIntoSignals(cfg model.TaskConfig) {
+	tc := cfg.Transcode
+	s.VideoCodec.Set(tc.VideoCodec)
+	s.AudioCodec.Set(tc.AudioCodec)
+	s.QualityMode.Set(tc.QualityMode)
+	if tc.QualityValue > 0 {
+		s.QualityValue.Set(strconv.Itoa(tc.QualityValue))
+	} else {
+		s.QualityValue.Set("")
+	}
+	s.SpeedPreset.Set(tc.Preset)
+	s.Resolution.Set(tc.Resolution)
+	s.Framerate.Set(tc.Framerate)
+	s.VideoBitrate.Set(tc.VideoBitrate)
+	s.AudioBitrate.Set(tc.AudioBitrate)
+	s.PixelFormat.Set(tc.PixelFormat)
+	s.MaxBitrate.Set(tc.MaxBitrate)
+	s.Bufsize.Set(tc.Bufsize)
+	s.StripMetadata.Set(tc.StripMetadata)
+	s.NoUpscale.Set(tc.NoUpscale)
+	if tc.OutputExtension != "" {
+		s.OutputExtension.Set(tc.OutputExtension)
+	}
+
+	f := cfg.Filters
+	s.Rotate.Set(f.Rotate)
+	s.Crop.Set(f.Crop)
+	s.WatermarkPath.Set(f.WatermarkPath)
+	if f.WatermarkPosition != "" {
+		s.WatermarkPosition.Set(f.WatermarkPosition)
+	}
+	s.WatermarkMargin.Set(strconv.Itoa(f.WatermarkMargin))
+	s.Volume.Set(f.Volume)
+	s.Speed.Set(f.Speed)
+	s.AudioNormalize.Set(f.AudioNormalize)
+	if f.TargetLoudness != 0 {
+		s.TargetLoudness.Set(strconv.Itoa(f.TargetLoudness))
+	}
+	if f.TruePeak != 0 {
+		s.TruePeak.Set(strconv.Itoa(f.TruePeak))
+	}
+	if f.LRA != 0 {
+		s.LRA.Set(strconv.Itoa(f.LRA))
+	}
+	s.AspectConvert.Set(f.AspectConvert)
+	s.TargetResolution.Set(f.TargetResolution)
+	s.BgImagePath.Set(f.BgImagePath)
+
+	if cfg.Clip != nil && (strings.TrimSpace(cfg.Clip.StartTime) != "" || strings.TrimSpace(cfg.Clip.EndTimeOrDuration) != "") {
+		s.ClipEnabled.Set(true)
+		if cfg.Clip.ClipMode != "" {
+			s.ClipMode.Set(cfg.Clip.ClipMode)
+		}
+		s.ClipStart.Set(cfg.Clip.StartTime)
+		s.ClipEnd.Set(cfg.Clip.EndTimeOrDuration)
+		s.ClipUseCopy.Set(cfg.Clip.UseCopyCodec)
+	} else {
+		s.ClipEnabled.Set(false)
+		s.ClipStart.Set("")
+		s.ClipEnd.Set("")
+	}
+}
+
+// EditTaskConfig enters per-task independent config editing mode for taskID, preserving the global config snapshot.
+func (s *AppState) EditTaskConfig(taskID string) bool {
+	task, ok := s.Queue.Get(taskID)
+	if !ok {
+		return false
+	}
+	if s.EditingConfigTaskID.Peek() == "" {
+		snap := s.CurrentConfig()
+		s.savedGlobalConfig = &snap
+	}
+	s.EditingConfigTaskID.Set(taskID)
+	if task.HasCustomConfig {
+		s.LoadConfigIntoSignals(task.Config)
+	} else if s.savedGlobalConfig != nil {
+		base := *s.savedGlobalConfig
+		if task.HasCustomClip && task.Config.Clip != nil {
+			clipCopy := *task.Config.Clip
+			base.Clip = &clipCopy
+		}
+		s.LoadConfigIntoSignals(base)
+	}
+	s.Page.Set("config")
+	s.ConfigTab.Set("transcode")
+	return true
+}
+
+// SaveEditingTaskConfig persists the current form signals as an independent config on the edited task and restores global signals.
+func (s *AppState) SaveEditingTaskConfig() bool {
+	tid := s.EditingConfigTaskID.Peek()
+	if tid == "" {
+		return false
+	}
+	task, ok := s.Queue.Get(tid)
+	if !ok {
+		s.CancelEditingTaskConfig()
+		return false
+	}
+	cfg := s.CurrentConfig()
+	task.Config = cfg
+	task.HasCustomConfig = true
+	task.HasCustomClip = cfg.Clip != nil
+	if s.savedGlobalConfig != nil {
+		s.LoadConfigIntoSignals(*s.savedGlobalConfig)
+		s.savedGlobalConfig = nil
+	}
+	s.EditingConfigTaskID.Set("")
+	s.Bump()
+	s.Notify(fmt.Sprintf(s.T("已为 %s 保存独立配置", "Saved independent config for %s"), task.FileName))
+	s.Page.Set("queue")
+	return true
+}
+
+// CancelEditingTaskConfig exits per-task editing mode and restores the global config signals.
+func (s *AppState) CancelEditingTaskConfig() {
+	if s.savedGlobalConfig != nil {
+		s.LoadConfigIntoSignals(*s.savedGlobalConfig)
+		s.savedGlobalConfig = nil
+	}
+	s.EditingConfigTaskID.Set("")
+}
+
+// ClearTaskCustomConfig resets a task back to inheriting the global configuration.
+func (s *AppState) ClearTaskCustomConfig(taskID string) bool {
+	task, ok := s.Queue.Get(taskID)
+	if !ok {
+		return false
+	}
+	task.HasCustomConfig = false
+	task.HasCustomClip = false
+	task.Config.Clip = nil
+	if s.EditingConfigTaskID.Peek() == taskID {
+		s.CancelEditingTaskConfig()
+	}
+	s.Bump()
+	s.Notify(fmt.Sprintf(s.T("已恢复 %s 使用全局配置", "Restored global config for %s"), task.FileName))
+	return true
 }
 
 // ApplyPreset loads a preset's TaskConfig into the active UI signals.

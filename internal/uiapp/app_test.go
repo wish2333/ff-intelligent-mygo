@@ -47,7 +47,7 @@ func TestRootViewAllSevenPagesNavigation(t *testing.T) {
 	if err := tt.Click("视频裁剪"); err != nil {
 		t.Fatalf("click 视频裁剪 failed: %v", err)
 	}
-	if !tt.HasText("启用视频裁剪") {
+	if !tt.HasText("视频裁剪与预览") {
 		t.Fatalf("expected clip tab content, got: %q", tt.Texts())
 	}
 
@@ -411,5 +411,160 @@ func TestBatch2ScaleSearchAndDiagnostics(t *testing.T) {
 			t.Fatalf("expected non-empty profile file at %s, err=%v", p, err)
 		}
 		_ = os.Remove(p)
+	}
+}
+
+func TestBatch3VideoPreviewAndClipRange(t *testing.T) {
+	isolateTestEnv(t)
+
+	// 1. Timestamp format & parse round-trip
+	if got := FormatClipTimestamp(3661.25); got != "1:01:01.250" {
+		t.Fatalf("FormatClipTimestamp(3661.25) = %q, want 1:01:01.250", got)
+	}
+	if sec, ok := ParseClipTimestamp("0:02:15.500"); !ok || sec != 135.5 {
+		t.Fatalf("ParseClipTimestamp(0:02:15.500) = (%v, %v), want (135.5, true)", sec, ok)
+	}
+
+	var st *AppState
+	tt := ui.NewTester(func() {
+		st = NewAppState()
+		st.ApplyTheme(st.Theme.Get())
+		renderShell(st)
+	}, 1280, 800)
+
+	// 2. Seed two queue tasks and verify standalone floating preview modal
+	st.PostUI(func() {
+		st.AddFiles([]string{"/tmp/batch3_sample.mp4", "/tmp/batch3_second.mp4"})
+		tasks := st.Queue.List()
+		tasks[0].DurationSeconds = 120.0
+		tasks[1].DurationSeconds = 60.0
+		st.OpenPreviewModal(tasks[0].FilePath, tasks[0].ID)
+	})
+	tt.Frame()
+
+	if !st.PreviewModalOpen.Peek() || !tt.HasText("去裁剪此视频") {
+		t.Fatalf("expected floating preview dialog to open with Clip button, got: %q", tt.Texts())
+	}
+
+	st.PostUI(func() {
+		st.ClosePreviewModal()
+	})
+	tt.Frame()
+	if st.PreviewModalOpen.Peek() || st.PreviewModalPath.Peek() != "" {
+		t.Fatalf("expected ClosePreviewModal to close dialog and clear path")
+	}
+
+	// 3. Clip tab: preview must be collapsed by default, queue-only selector (no external Open Video button)
+	st.PostUI(func() {
+		st.Page.Set("config")
+		st.ConfigTab.Set("clip")
+	})
+	tt.Frame()
+
+	if st.ClipPreviewExpanded.Peek() {
+		t.Fatalf("expected ClipPreviewExpanded to be false by default")
+	}
+	if !tt.HasText("展开播放器预览") || !tt.HasText("选择队列视频：") {
+		t.Fatalf("expected collapsed preview toggle and queue-only selector, got: %q", tt.Texts())
+	}
+	if tt.HasText("选择视频") {
+		t.Fatalf("did not expect external '选择视频' file picker button on Clip tab")
+	}
+
+	// 4. Select queued task, expand inline preview, mark In/Out points, and save as per-task custom clip
+	tasks := st.Queue.List()
+	taskID := tasks[0].ID
+	st.PostUI(func() {
+		st.SelectClipTargetTask(taskID)
+		st.ToggleClipPreview()
+		st.SetClipInPoint(10.5)
+		st.SetClipOutPoint(45.25)
+	})
+	tt.Frame()
+
+	if !st.ClipPreviewExpanded.Peek() || !tt.HasText("收起播放器预览") {
+		t.Fatalf("expected ToggleClipPreview to expand inline preview")
+	}
+	if !st.ClipEnabled.Peek() || st.ClipStart.Peek() != "0:00:10.500" || st.ClipEnd.Peek() != "0:00:45.250" {
+		t.Fatalf("unexpected cut clip sync: enabled=%v start=%q end=%q", st.ClipEnabled.Peek(), st.ClipStart.Peek(), st.ClipEnd.Peek())
+	}
+
+	var saved bool
+	st.PostUI(func() {
+		saved = st.SaveClipToSelectedTask()
+	})
+	tt.Frame()
+	if !saved || !tasks[0].HasCustomClip || tasks[0].Config.Clip == nil || tasks[0].Config.Clip.StartTime != "0:00:10.500" {
+		t.Fatalf("expected SaveClipToSelectedTask to persist independent clip on task 0")
+	}
+	if tasks[1].HasCustomClip {
+		t.Fatalf("expected task 1 not to be affected by task 0 custom clip")
+	}
+
+	// Verify Queue page displays the '独立裁剪' badge for task 0
+	st.PostUI(func() {
+		st.Page.Set("queue")
+	})
+	tt.Frame()
+	if !tt.HasText("独立裁剪") {
+		t.Fatalf("expected Queue page to show '独立裁剪' badge for task with custom clip, got: %q", tt.Texts())
+	}
+
+	// 5. Verify extract mode computes tail trim duration (120 - 100 = 20s) and ClearTaskCustomClip works
+	st.PostUI(func() {
+		st.Page.Set("config")
+		st.ConfigTab.Set("clip")
+		st.ClipMode.Set("extract")
+		st.SyncClipRangeToText(5.0, 100.0)
+	})
+	tt.Frame()
+	if st.ClipStart.Peek() != "0:00:05.000" || st.ClipEnd.Peek() != "0:00:20.000" {
+		t.Fatalf("unexpected extract clip sync: start=%q end=%q", st.ClipStart.Peek(), st.ClipEnd.Peek())
+	}
+
+	st.PostUI(func() {
+		st.ClearTaskCustomClip()
+		st.ToggleClipPreview()
+		st.ClosePreviewVideo()
+	})
+	tt.Frame()
+	if tasks[0].HasCustomClip || tasks[0].Config.Clip != nil {
+		t.Fatalf("expected ClearTaskCustomClip to remove custom clip from task 0")
+	}
+	if st.ClipPreviewExpanded.Peek() || st.PreviewVideoPath.Peek() != "" {
+		t.Fatalf("expected preview collapsed and closed cleanly")
+	}
+
+	// 6. Per-task independent Transcode/Filter config (Base + Patch): edit task 0 without mutating global codec
+	st.PostUI(func() {
+		st.VideoCodec.Set("libx264")
+		st.EditTaskConfig(taskID)
+	})
+	tt.Frame()
+	if !tt.HasText("保存为此视频独立配置") {
+		t.Fatalf("expected per-task config editing banner on Command Config page")
+	}
+
+	st.PostUI(func() {
+		st.VideoCodec.Set("libx265")
+		st.SaveEditingTaskConfig()
+	})
+	tt.Frame()
+	if st.VideoCodec.Peek() != "libx264" {
+		t.Fatalf("expected global VideoCodec restored to libx264, got %q", st.VideoCodec.Peek())
+	}
+	if !tasks[0].HasCustomConfig || tasks[0].Config.Transcode.VideoCodec != "libx265" {
+		t.Fatalf("expected task 0 to hold independent libx265 config, got custom=%v codec=%q", tasks[0].HasCustomConfig, tasks[0].Config.Transcode.VideoCodec)
+	}
+	if !tt.HasText("独立配置") {
+		t.Fatalf("expected Queue page to display '独立配置' badge, got: %q", tt.Texts())
+	}
+
+	st.PostUI(func() {
+		st.ClearTaskCustomConfig(taskID)
+	})
+	tt.Frame()
+	if tasks[0].HasCustomConfig {
+		t.Fatalf("expected ClearTaskCustomConfig to reset HasCustomConfig")
 	}
 }

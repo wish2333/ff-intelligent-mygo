@@ -157,6 +157,8 @@ type Task struct {
 	FileSizeBytes       int64        `json:"file_size_bytes"`
 	DurationSeconds     float64      `json:"duration_seconds"`
 	Config              TaskConfig   `json:"config"`
+	HasCustomClip       bool         `json:"has_custom_clip,omitempty"`
+	HasCustomConfig     bool         `json:"has_custom_config,omitempty"`
 	TaskType            string       `json:"task_type"` // "ffmpeg" | "auto_editor"
 	State               TaskState    `json:"state"`
 	Progress            TaskProgress `json:"progress"`

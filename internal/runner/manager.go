@@ -134,8 +134,16 @@ func (m *Manager) StartTask(taskID string, cfg model.TaskConfig) error {
 	if !ok {
 		return fmt.Errorf("task not found: %s", taskID)
 	}
-	if !hasDedicatedConfig(task) {
+	if !task.HasCustomConfig && !hasDedicatedConfig(task) {
+		var savedClip *model.ClipConfig
+		if task.HasCustomClip && task.Config.Clip != nil {
+			c := *task.Config.Clip
+			savedClip = &c
+		}
 		task.Config = cfg
+		if savedClip != nil {
+			task.Config.Clip = savedClip
+		}
 	}
 	if _, err := task.Transition(model.StateRunning); err != nil {
 		return err

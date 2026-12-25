@@ -62,8 +62,9 @@ func renderShell(st *AppState) {
 		v.Style(s.Position(s.Absolute), s.Right(20), s.Bottom(20), s.Align(s.End))
 	})
 
-	// Global Cmd+K / Ctrl+K command palette
+	// Global Cmd+K / Ctrl+K command palette & standalone floating video preview modal
 	mountCommandPalette(st)
+	mountPreviewDialog(st)
 
 	primaryNav := []navItem{
 		{id: "queue", zh: "任务队列", en: "Task Queue", icon: icoQueue},

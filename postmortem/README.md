@@ -10,3 +10,4 @@
 | [002](002-macos-psn-launch-arg.md) | macOS `.app` 双击启动时 `-psn_*` 参数被 CLI 误判退出 | `internal/cli/cli.go` | `ShouldLaunchGUI` 过滤 LaunchServices 注入的 `-psn_` 参数 |
 | [003](003-macos-iconutil-sandbox-fallback.md) | macOS 打包脚本在无 PIL / 沙盒临时目录下 `iconutil` 失败 | `scripts/build-macos-app.sh` | 纯 Go 标准库生成 PNG + `sips` + 纯 Go ICNS 容器回退 |
 | [004](004-builtin-preset-id-contract.md) | 内置预设 ID 变更引发 CLI、文档与测试契约断裂 | `internal/preset/`, `internal/cli/` | 保留全部 8 个 `builtin-*` 稳定 ID，只允许优化参数与说明或新增 ID |
+| [005](005-video-effect-seek-loop.md) | 视频预览在 `ui.Effect` 中读取 `player.Position()` 导致 1 秒循环跳回 | `internal/uiapp/video_preview.go` | 双向播放头/滑块同步必须使用 `ui.Watch`（非追踪回调），禁止在 `ui.Effect` 中交叉读写 |

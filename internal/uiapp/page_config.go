@@ -54,6 +54,49 @@ func renderConfigPage(st *AppState) {
 					})
 				})
 
+				// Per-task independent config editing banner (Base + Patch mode)
+				ui.Dynamic(func() {
+					tid := st.EditingConfigTaskID.Get()
+					if tid == "" {
+						return
+					}
+					task, ok := st.Queue.Get(tid)
+					if !ok {
+						return
+					}
+					ui.Row().Style(
+						s.Width(s.Fill),
+						s.PaddingX(14),
+						s.PaddingY(10),
+						s.Align(s.Center),
+						s.Gap(8),
+						s.Wrap(true),
+						s.Radius(10),
+						s.BorderWidth(1),
+						s.BorderStyle(s.Solid),
+						s.BorderColor(s.Palette.Accent),
+						s.Background(s.Palette.Selection),
+					).Children(func() {
+						ui.Text(st.T("正在编辑独立配置：", "Editing Independent Config: ")+task.FileName).Style(
+							s.Grow(1),
+							s.FontSize(12),
+							s.FontWeight(s.Semibold),
+							s.TextColor(s.Palette.Accent),
+						)
+						ui.PrimaryButton(st.T("保存为此视频独立配置", "Save Task Config")).OnClick(func() {
+							st.SaveEditingTaskConfig()
+						})
+						if task.HasCustomConfig {
+							ui.Button(st.T("恢复全局配置", "Reset to Global")).OnClick(func() {
+								st.ClearTaskCustomConfig(tid)
+							})
+						}
+						ui.Button(st.T("退出编辑", "Cancel")).OnClick(func() {
+							st.CancelEditingTaskConfig()
+						})
+					})
+				})
+
 				// Sub-tab bar + Grouped Preset Manager (stacked cleanly so split pane never clips controls)
 				ui.Column().Style(cardStyle()).Children(func() {
 					ui.Dynamic(func() {
@@ -513,7 +556,10 @@ func renderToolsTab(st *AppState) {
 					})
 				}
 				if lastPath != "" {
-					ui.Button(st.T("打开上次样片", "Open Last")).OnClick(func() {
+					ui.Button(st.T("浮窗预览样片", "Preview Clip")).OnClick(func() {
+						st.OpenPreviewModal(lastPath, "")
+					})
+					ui.Button(st.T("外部打开样片", "Open External")).OnClick(func() {
 						st.OpenOutputFile(lastPath)
 					})
 				}
@@ -696,25 +742,7 @@ func renderFiltersTab(st *AppState) {
 }
 
 func renderClipTab(st *AppState) {
-	ui.Column().Style(cardStyle()).Children(func() {
-		ui.Text(st.T("视频裁剪（精确截取 / 去片头片尾）", "Video Clipping")).Style(s.FontSize(15), s.FontWeight(s.Semibold))
-		ui.Switch(st.ClipEnabled, st.T("启用视频裁剪", "Enable Clipping"))
-
-		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-			fieldColHint(st.T("裁剪模式", "Clip Mode"), st.T("cut: 按起止时间截取；extract: 去除片头与片尾时长", "cut: start→end range; extract: trim head & tail"), func() {
-				ui.Select(st.ClipMode, []string{"cut", "extract"})
-			})
-			fieldColHint(st.T("起始时间", "Start Time"), st.T("格式 H:mm:ss.fff，如 0:00:05.000", "Format H:mm:ss.fff"), func() {
-				ui.TextInput(st.ClipStart).Placeholder("0:00:05.000")
-			})
-			fieldColHint(st.T("结束时间 / 去片尾时长", "End Time / Tail"), st.T("cut 模式填结束点，extract 模式填尾部裁掉时长", "End timestamp for cut, tail duration for extract"), func() {
-				ui.TextInput(st.ClipEnd).Placeholder("0:01:30.000")
-			})
-			fieldColHint(st.T("无损拷贝", "Lossless Copy"), st.T("开启后使用 -c copy 极速裁剪（按关键帧对齐）", "Fast stream copy cut without re-encoding"), func() {
-				ui.Switch(st.ClipUseCopy, st.T("使用 -c copy", "Use -c copy"))
-			})
-		})
-	})
+	renderClipWorkbench(st)
 }
 
 func fieldCol(label string, control func()) {
