@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"ff-intelligent-mygo/internal/ffmpeg"
@@ -193,98 +194,187 @@ func renderMediaInspectorCard(st *AppState) {
 				return
 			}
 
-			// Parsed View: Format summary + Stream cards
-			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			// Parsed View: Structured File Overview + Clear Per-Stream Cards (Type, Codec/Encoder, Specs)
+			ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 				sum := det.Summary
 				brKbps := sum.BitRate / 1000
-				ui.Box().Style(
+
+				var vCount, aCount, sCount, oCount int
+				for _, strm := range det.Streams {
+					switch strm.CodecType {
+					case "video":
+						vCount++
+					case "audio":
+						aCount++
+					case "subtitle":
+						sCount++
+					default:
+						oCount++
+					}
+				}
+				streamCounts := fmt.Sprintf(st.T("%d 视频 · %d 音频 · %d 字幕", "%d Video · %d Audio · %d Sub"), vCount, aCount, sCount)
+				if oCount > 0 {
+					streamCounts += fmt.Sprintf(st.T(" · %d 其他", " · %d Other"), oCount)
+				}
+
+				extLabel := strings.ToUpper(strings.TrimPrefix(filepath.Ext(sum.FilePath), "."))
+				formatLabel := sum.FormatName
+				if sum.FormatLongName != "" {
+					formatLabel = sum.FormatLongName
+				}
+				if extLabel != "" {
+					formatLabel = extLabel + " (" + formatLabel + ")"
+				}
+
+				ui.Column().Style(
 					s.Width(s.Fill),
-					s.Padding(10),
+					s.Padding(12),
+					s.Gap(6),
 					s.Radius(8),
 					s.Background(colNeutralBg),
 				).Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-						ui.Text(fmt.Sprintf(
-							st.T("封装：%s  ·  时长：%.2fs  ·  体积：%s  ·  总码率：%d kbps", "Format: %s  ·  Duration: %.2fs  ·  Size: %s  ·  Bitrate: %d kbps"),
-							sum.FormatName, sum.DurationSeconds, formatBytes(sum.SizeBytes), brKbps,
-						)).Style(s.Grow(1), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+						ui.Text(filepath.Base(sum.FilePath)).Style(s.Grow(1), s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
 						ui.Button(st.T("复制 JSON", "Copy JSON")).OnClick(func() {
 							st.CopyText(det.RawJSON, st.T("已复制 ffprobe JSON", "Copied ffprobe JSON"))
 						})
 					})
+					ui.Text(fmt.Sprintf(
+						st.T("容器类型：%s", "Container: %s"),
+						formatLabel,
+					)).Style(s.FontSize(11), s.TextColor(s.Palette.Text))
+					metaLine := fmt.Sprintf(
+						st.T("时长：%s  ·  体积：%s  ·  总码率：%d kbps  ·  流构成：%s", "Duration: %s  ·  Size: %s  ·  Bitrate: %d kbps  ·  Streams: %s"),
+						FormatClipTimestamp(sum.DurationSeconds), formatBytes(sum.SizeBytes), brKbps, streamCounts,
+					)
+					if sum.Encoder != "" {
+						metaLine += fmt.Sprintf(st.T("  ·  封装工具：%s", "  ·  Muxer: %s"), sum.Encoder)
+					}
+					ui.Text(metaLine).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				})
 
 				for _, strm := range det.Streams {
 					si := strm
-					var badgeLabel string
-					var details []string
+					var typeLabel string
+					pillBg := colNeutralBg
+					pillFg := colNeutralText
 					switch si.CodecType {
 					case "video":
-						badgeLabel = fmt.Sprintf(st.T("视频流 #%d", "Video #%d"), si.Index)
-						details = append(details, si.CodecName)
-						if si.Profile != "" {
-							details = append(details, si.Profile)
-						}
-						if si.Width > 0 && si.Height > 0 {
-							details = append(details, fmt.Sprintf("%dx%d", si.Width, si.Height))
-						}
-						if si.FPS != "" && si.FPS != "0/0" {
-							details = append(details, si.FPS+" fps")
-						}
-						if si.PixFmt != "" {
-							details = append(details, si.PixFmt)
-						}
-						if si.ColorSpace != "" {
-							details = append(details, si.ColorSpace)
-						}
-						if si.BitRate > 0 {
-							details = append(details, fmt.Sprintf("%d kbps", si.BitRate/1000))
-						}
+						typeLabel = fmt.Sprintf(st.T("视频流 #%d", "Video #%d"), si.Index)
+						pillBg = colInfoBg
+						pillFg = colInfoText
 					case "audio":
-						badgeLabel = fmt.Sprintf(st.T("音频流 #%d", "Audio #%d"), si.Index)
-						details = append(details, si.CodecName)
-						if si.SampleRate != "" {
-							details = append(details, si.SampleRate+" Hz")
-						}
-						if si.ChannelLayout != "" {
-							details = append(details, si.ChannelLayout)
-						} else if si.Channels > 0 {
-							details = append(details, fmt.Sprintf("%d ch", si.Channels))
-						}
-						if si.BitRate > 0 {
-							details = append(details, fmt.Sprintf("%d kbps", si.BitRate/1000))
-						}
-						if si.Language != "" {
-							details = append(details, "lang:"+si.Language)
-						}
+						typeLabel = fmt.Sprintf(st.T("音频流 #%d", "Audio #%d"), si.Index)
+						pillBg = colSuccessBg
+						pillFg = colSuccessText
 					case "subtitle":
-						badgeLabel = fmt.Sprintf(st.T("字幕流 #%d", "Subtitle #%d"), si.Index)
-						details = append(details, si.CodecName)
-						if si.Language != "" {
-							details = append(details, "lang:"+si.Language)
-						}
-						if si.Title != "" {
-							details = append(details, si.Title)
-						}
+						typeLabel = fmt.Sprintf(st.T("字幕流 #%d", "Subtitle #%d"), si.Index)
+						pillBg = colWarnBg
+						pillFg = colWarnText
 					default:
-						badgeLabel = fmt.Sprintf("%s #%d", si.CodecType, si.Index)
-						details = append(details, si.CodecName)
+						rawType := si.CodecType
+						if rawType == "" {
+							rawType = st.T("未知", "Unknown")
+						}
+						typeLabel = fmt.Sprintf(st.T("数据流 (%s) #%d", "Data (%s) #%d"), rawType, si.Index)
 					}
 
-					ui.Row().Style(
+					// Build explicit codec/encoder label
+					codecDisplay := strings.ToUpper(si.CodecName)
+					if codecDisplay == "" {
+						if si.CodecTag != "" {
+							codecDisplay = si.CodecTag
+						} else {
+							codecDisplay = st.T("未标注", "Unknown")
+						}
+					}
+					var codecExtras []string
+					if si.CodecTag != "" && !strings.EqualFold(si.CodecTag, si.CodecName) {
+						codecExtras = append(codecExtras, si.CodecTag)
+					}
+					if si.Profile != "" {
+						codecExtras = append(codecExtras, si.Profile)
+					}
+					if len(codecExtras) > 0 {
+						codecDisplay += " (" + strings.Join(codecExtras, " · ") + ")"
+					}
+					if si.CodecLongName != "" {
+						codecDisplay += " — " + si.CodecLongName
+					}
+
+					var specs []string
+					switch si.CodecType {
+					case "video":
+						if si.Width > 0 && si.Height > 0 {
+							specs = append(specs, fmt.Sprintf(st.T("分辨率 %dx%d", "Res %dx%d"), si.Width, si.Height))
+						}
+						if fps := ffmpeg.FormatFPS(si.FPS); fps != "" {
+							specs = append(specs, st.T("帧率 ", "FPS ")+fps+" fps")
+						}
+						if si.PixFmt != "" {
+							specs = append(specs, st.T("像素格式 ", "PixFmt ")+si.PixFmt)
+						}
+						if si.ColorSpace != "" {
+							specs = append(specs, st.T("色彩 ", "Color ")+si.ColorSpace)
+						}
+						if si.BitRate > 0 {
+							specs = append(specs, fmt.Sprintf(st.T("码率 %d kbps", "Bitrate %d kbps"), si.BitRate/1000))
+						}
+					case "audio":
+						if si.SampleRate != "" {
+							specs = append(specs, st.T("采样率 ", "Rate ")+si.SampleRate+" Hz")
+						}
+						if si.ChannelLayout != "" {
+							ch := si.ChannelLayout
+							if si.Channels > 0 {
+								ch = fmt.Sprintf("%s (%dch)", ch, si.Channels)
+							}
+							specs = append(specs, st.T("声道 ", "Channels ")+ch)
+						} else if si.Channels > 0 {
+							specs = append(specs, fmt.Sprintf(st.T("声道 %dch", "Channels %dch"), si.Channels))
+						}
+						if si.BitRate > 0 {
+							specs = append(specs, fmt.Sprintf(st.T("码率 %d kbps", "Bitrate %d kbps"), si.BitRate/1000))
+						}
+						if si.Language != "" {
+							specs = append(specs, st.T("语言 ", "Lang ")+si.Language)
+						}
+					case "subtitle":
+						if si.Language != "" {
+							specs = append(specs, st.T("语言 ", "Lang ")+si.Language)
+						}
+						if si.Title != "" {
+							specs = append(specs, st.T("标题 ", "Title ")+si.Title)
+						}
+					default:
+						if si.Title != "" {
+							specs = append(specs, st.T("标题 ", "Title ")+si.Title)
+						}
+						if si.Language != "" {
+							specs = append(specs, st.T("语言 ", "Lang ")+si.Language)
+						}
+					}
+
+					ui.Column().Style(
 						s.Width(s.Fill),
-						s.Align(s.Center),
-						s.Gap(10),
-						s.PaddingX(10),
-						s.PaddingY(7),
+						s.Gap(4),
+						s.PaddingX(12),
+						s.PaddingY(8),
 						s.Radius(8),
 						s.BorderWidth(1),
 						s.BorderStyle(s.Solid),
 						s.BorderColor(s.Palette.Border),
 						s.Background(s.Palette.Surface),
 					).Children(func() {
-						ui.Badge(badgeLabel)
-						ui.Text(strings.Join(details, "  ·  ")).Style(s.Grow(1), s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Text))
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+							ui.Box().Style(s.PaddingX(8), s.PaddingY(2), s.Radius(999), s.Background(pillBg)).Children(func() {
+								ui.Text(typeLabel).Style(s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(pillFg))
+							})
+							ui.Text(st.T("编码器：", "Codec: ")+codecDisplay).Style(s.Grow(1), s.Font("monospace"), s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+						})
+						if len(specs) > 0 {
+							ui.Text(strings.Join(specs, "  ·  ")).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+						}
 					})
 				}
 			})

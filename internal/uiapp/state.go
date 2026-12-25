@@ -71,9 +71,10 @@ type AppState struct {
 	FFprobePath      *ui.Signal[string]
 	AutoEditorPath   *ui.Signal[string]
 	DefaultOutputDir *ui.Signal[string]
-	MaxWorkersText   *ui.Signal[string]
-	DoctorSummary    *ui.Signal[string]
-	DiagSummary      *ui.Signal[string]
+	MaxWorkersText     *ui.Signal[string]
+	DoctorShortSummary *ui.Signal[string]
+	DoctorSummary      *ui.Signal[string]
+	DiagSummary        *ui.Signal[string]
 	LastProfilePath  *ui.Signal[string]
 	KeepAwakeEnabled *ui.Signal[bool]
 	NotifyOnDone     *ui.Signal[bool]
@@ -249,6 +250,7 @@ func NewAppState() *AppState {
 		AutoEditorPath:      ui.NewSignal(settings.AutoEditorPath),
 		DefaultOutputDir:    ui.NewSignal(settings.DefaultOutputDir),
 		MaxWorkersText:      ui.NewSignal(strconv.Itoa(settings.MaxWorkers)),
+		DoctorShortSummary:  ui.NewSignal(""),
 		DoctorSummary:       ui.NewSignal(""),
 		DiagSummary:         ui.NewSignal(""),
 		LastProfilePath:     ui.NewSignal(""),
@@ -610,22 +612,47 @@ func (s *AppState) ApplyTheme(mode string) {
 	}
 }
 
-// RefreshDoctor probes FFmpeg/ffprobe/auto-editor and updates DoctorSummary.
+// RefreshDoctor probes FFmpeg/ffprobe/auto-editor and updates both the concise top-bar status and the full Settings summary.
 func (s *AppState) RefreshDoctor() {
 	rep := ffmpeg.Doctor(context.Background(), s.FFmpegPath.Get(), s.FFprobePath.Get(), s.AutoEditorPath.Get())
-	var parts []string
+
+	// Concise top-bar status (no raw file paths or verbose lists)
+	var shortParts []string
 	if rep.FFmpeg.Found {
-		parts = append(parts, "FFmpeg "+rep.FFmpeg.Version+" ("+rep.FFmpeg.Path+")")
+		shortParts = append(shortParts, "FFmpeg "+rep.FFmpeg.Version)
+		if len(rep.HWEncoders) > 0 {
+			shortParts = append(shortParts, fmt.Sprintf(s.T("硬件加速就绪 (%d)", "HW Accel Ready (%d)"), len(rep.HWEncoders)))
+		} else {
+			shortParts = append(shortParts, s.T("软件编码就绪", "CPU Ready"))
+		}
 	} else {
-		parts = append(parts, "FFmpeg 未找到")
+		shortParts = append(shortParts, s.T("未检测到 FFmpeg（点击前往设置）", "FFmpeg not found (open Settings)"))
+	}
+	s.DoctorShortSummary.Set(strings.Join(shortParts, " · "))
+
+	// Complete multi-line environment report for the Settings page
+	var lines []string
+	if rep.FFmpeg.Found {
+		lines = append(lines, fmt.Sprintf("FFmpeg:      %s (%s)", rep.FFmpeg.Version, rep.FFmpeg.Path))
+	} else {
+		lines = append(lines, s.T("FFmpeg:      未找到（请配置路径或安装 FFmpeg）", "FFmpeg:      Not found"))
+	}
+	if rep.FFprobe.Found {
+		lines = append(lines, fmt.Sprintf("FFprobe:     %s (%s)", rep.FFprobe.Version, rep.FFprobe.Path))
+	} else {
+		lines = append(lines, s.T("FFprobe:     未找到", "FFprobe:     Not found"))
 	}
 	if len(rep.HWEncoders) > 0 {
-		parts = append(parts, "硬件编码: "+strings.Join(rep.HWEncoders, ", "))
+		lines = append(lines, s.T("硬件编码器:  ", "HW Encoders: ")+strings.Join(rep.HWEncoders, ", "))
+	} else {
+		lines = append(lines, s.T("硬件编码器:  未检测到（将使用 CPU 编码）", "HW Encoders: None detected (CPU fallback)"))
 	}
 	if rep.AutoEditor.Found {
-		parts = append(parts, "Auto-Editor "+rep.AutoEditor.Version)
+		lines = append(lines, fmt.Sprintf("Auto-Editor: %s (%s)", rep.AutoEditor.Version, rep.AutoEditor.Path))
+	} else {
+		lines = append(lines, s.T("Auto-Editor: 未安装（可选，用于智能剪辑）", "Auto-Editor: Not installed (optional)"))
 	}
-	s.DoctorSummary.Set(strings.Join(parts, " · "))
+	s.DoctorSummary.Set(strings.Join(lines, "\n"))
 }
 
 // RefreshDiagnostics samples Go runtime memory & goroutine stats for the Settings diagnostics card.

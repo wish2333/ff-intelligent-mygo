@@ -149,10 +149,21 @@ func renderShell(st *AppState) {
 			ui.Spacer()
 			ui.Divider()
 
-			// Compact CLI copyable hint at bottom of sidebar
-			ui.Column().Style(s.Width(s.Fill), s.Gap(4), s.PaddingX(6)).Children(func() {
-				ui.Text(st.T("Agent 无头 CLI", "Agent Headless CLI")).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
-				ui.Text("ff-intelligent guide --json").Style(s.Font("monospace"), s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+			// Clean clickable CLI / Agent mode hint at bottom of sidebar
+			ui.ButtonBase().Style(
+				s.Width(s.Fill),
+				s.PaddingX(8),
+				s.PaddingY(6),
+				s.Radius(8),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(s.Palette.SurfaceHover)),
+			).OnClick(func() {
+				st.CopyText("ff-intelligent guide --json", st.T("已复制命令行引导指令", "Copied CLI guide command"))
+			}).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					ui.Text(st.T("命令行 / Agent 模式", "CLI & Agent Mode")).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
+					ui.Text(st.T("点击复制无头调用引导", "Click to copy CLI guide")).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+				})
 			})
 		})
 
@@ -182,7 +193,18 @@ func renderShell(st *AppState) {
 					return s.Attr{}
 				}),
 			).Children(func() {
-				ui.Text(st.DoctorSummary).Style(s.Grow(1), s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				ui.ButtonBase().Style(
+					s.PaddingX(6),
+					s.PaddingY(3),
+					s.Radius(6),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(s.Palette.SurfaceHover)),
+				).OnClick(func() {
+					st.Page.Set("settings")
+				}).Children(func() {
+					ui.Text(st.DoctorShortSummary).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				})
+				ui.Spacer()
 				ui.Dynamic(func() {
 					if st.KeepAwakeActive.Get() {
 						ui.Box().Style(s.PaddingX(8), s.PaddingY(2), s.Radius(999), s.Background(colInfoBg)).Children(func() {

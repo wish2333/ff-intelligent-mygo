@@ -35,10 +35,11 @@
 - **运行时诊断卡片**：实时展示 `HeapAlloc / Sys / Goroutines / GC`，支持一键导出 Heap `.pprof` 与 Goroutine `.txt` 并在 Finder 定位。
 - **macOS 沉浸式窗口**：启用 `TitleBarHiddenInset` + `VibrancySidebar` + `.DragWindow()`，非毛玻璃平台和无头测试自动降级为纯色背景。
 
-### 第三批：原生 GPU 视频预览与可视化选段（迭代完善）
+### 第三批：原生 GPU 视频预览、浮窗交互与单任务独立配置（`de85c75` / `9195065`）
 
-- 接入 `github.com/egoist/mygo/ui/video`（macOS AVFoundation / Windows Media Foundation，零 CGO）与 `ui.RangeSlider` 双柄裁剪条。
-- 遇到原生解码器不支持的封装（如部分 `.mkv`/`.webm`）时自动回退至 `ffprobe` 时长探测，保证时间轴选段依然可用。
+- 接入 `github.com/egoist/mygo/ui/video`（macOS AVFoundation / Windows Media Foundation，零 CGO）与 `ui.RangeSlider` 双柄裁剪条，遇到原生解码器不支持的封装时自动回退至 `ffprobe` 时长探测。
+- 播放器拆分为独立 `ui.Dialog` 浮窗与裁剪页默认折叠的内联工作台；控制栏改用 `ui.Button(func() string)` 原地更新，消除 250ms 播放头 tick 销毁按钮导致的点击偶发失灵（见 `postmortem/006`）。
+- 落地 `Task.HasCustomClip` 与 `Task.HasCustomConfig` 分层覆写，支持对队列中单个视频单独保存独立裁剪区间或完整独立转码/滤镜配置。
 
 ---
 
@@ -48,6 +49,7 @@
 | --- | --- | --- |
 | 派生切片给 `ui.List` | `ui.NewMemo` 编译报错 `[]T does not satisfy comparable` | 使用 `ui.NewMemoFunc(fn, slices.Equal[[]T])`，并在行结构体中带入 `Rev int` 以响应行内状态变化 |
 | 双向同步（播放器 ↔ 滑块） | `ui.Effect` 内调用 `player.Position()` 订阅了 `p.pos`，导致每 0.5–1 秒被拉回起点循环 | 必须用 `ui.Watch(sourceFn, applyFn)`，仅追踪 `sourceFn`，`applyFn` 非追踪执行（见 `postmortem/005`） |
+| 高频信号包裹交互按钮 | 控制栏 `ui.Dynamic` 读取 `player.Position()`，每 250ms 重建整行按钮导致点击 50–70% 失灵 | 按钮只建一次，文字变更用 `ui.Button(func() string)`，高频时间显示收敛到局部 `ui.Text(func() string)`（见 `postmortem/006`） |
 | `ui.Timeline` 选型误区 | 以为 `ui.Timeline` 是视频时间轴控件 | `ui.Timeline` 是类 GSAP 的动画补间时间轴；视频播放进度用 `ui.Slider`，起止裁剪区间用 `ui.RangeSlider` |
 | 样式常量命名 | `s.WrapNormal`、`s.OverflowHidden` 未定义 | 换行用 `s.Wrap(true)`，裁剪溢出用 `s.Overflow(s.Clip)` |
 | 虚拟列表嵌套 | 把 `ui.List` 放进外层 `ui.ScrollView` 会导致无法虚拟化或高度塌陷 | 含 `ui.List` 或 `ui.Split` 的页面须独占主内容区高度（`s.Height(s.Fill)` + `s.Grow(1)` + `s.MinHeight(0)`） |
@@ -60,13 +62,13 @@
 第三批跑起来真实体验后，暴露出三个比“功能有没有”更关键的体验与架构问题，直接驱动了后续修正：
 
 1. **重控件不该常驻挤压主表单 → 独立浮窗 + 默认折叠**
-   - 队列里的「预览」应当以独立浮窗（`ui.Dialog`）弹出，看完即关（`Esc`/点背景关闭），不打断当前页面上下文。
+   - 队列里的「预览」以独立浮窗（`ui.Dialog`）弹出，看完即关（`Esc`/点背景关闭），不打断当前页面上下文。
    - 「视频裁剪」选项卡里的内联预览默认折叠，点击展开后再渲染播放器，避免未裁剪时占用大片垂直空间。
 2. **输入来源要贴合业务闭环 → 裁剪只选队列中视频**
-   - 裁剪页用「打开外部文件」选一个不在队列里的视频做选段，在批量转码工作流里没有实际落点；改为直接从**当前任务队列**下拉选择目标视频，选完即可写回该任务。
+   - 裁剪页用「打开外部文件」选一个不在队列里的视频做选段，在批量转码工作流里没有实际落点；改为直接从**当前任务队列**选择目标视频，选完即可写回该任务。
 3. **从“纯全局配置”迈向“全局默认 + 单任务独立覆盖（Per-Task Override）”**
    - 批量导入多个视频后，常见真实诉求是：**共用同一套转码/封装预设，但每个视频有各自独立的裁剪区间（甚至个别视频有独立的滤镜或分辨率）**。
-   - 架构上通过 `Task.HasCustomClip` / `Task.HasCustomConfig` 标记实现分层合并：
-     - 未单独配置的任务 → 启动时继承当前全局配置（保持批量效率）。
-     - 已保存独立裁剪的任务 → 启动时沿用全局转码/滤镜，但**锁定并保留该任务自己的 `ClipConfig`**。
-     - 后续可将同一覆盖机制平滑扩展到单任务独立滤镜与单任务独立转码参数。
+   - 架构上已通过 `Task.HasCustomClip` / `Task.HasCustomConfig` 实现三层合并（截至 2026-12-25 已全量落地）：
+     - 普通任务 → 启动时继承当前全局配置（保持批量效率）。
+     - 已保存独立裁剪的任务（`HasCustomClip`） → 继承全局转码/滤镜，保留自身 `ClipConfig`。
+     - 已保存独立配置的任务（`HasCustomConfig`） → 通过队列行「配置」入口进入独立编辑横幅，启动时完整保留该任务自己的转码、滤镜与裁剪配置，且不污染全局表单。

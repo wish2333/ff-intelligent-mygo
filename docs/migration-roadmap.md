@@ -1,6 +1,6 @@
 # 迁移路线图（ff-intelligent-neo v2.2.6 -> ff-intelligent-mygo）
 
-## 阶段 0：探针与骨架（当前已完成）
+## 阶段 0：探针与骨架（已完成）
 - [x] `go.mod` 锁定 `mygo@v1.0.0-beta.16`
 - [x] `internal/model`：核心数据结构与 6 态任务状态机（对齐 `StateMachine.md`）
 - [x] `internal/proc`：Unix `SIGSTOP`/`SIGCONT` 与 Windows 无 cgo `ntdll` 进程控制

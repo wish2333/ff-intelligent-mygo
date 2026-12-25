@@ -118,6 +118,10 @@ internal/
   - **UI 禁用态**：当前模式不适用的输入框直接置灰禁用并给出简短原因；
   - **构建期守卫**：命令构建器既做硬校验（拦截必然失败的组合），也做软降级（自动忽略无效附属参数并输出清晰 Warning）。
 
+### 坑 6：高频 Signal 引发双向死循环或销毁交互按钮
+- **现象**：在 `ui.Effect` 中做播放头与滑块双向同步导致反复 Seek 跳回；或把播放控制按钮放进读取 `Position()`（每 250ms tick）的 `ui.Dynamic` 中，导致点击 50%–70% 概率失灵。
+- **标准解法**：双向同步一律使用 `ui.Watch(sourceFn, applyFn)`（仅追踪 `sourceFn`，`applyFn` 非追踪执行）；交互按钮绝不放进高频 `ui.Dynamic`，改用 `ui.Button(func() string)` 原地更新文字，并将高频时间订阅收敛到单个 `ui.Text(func() string)` 节点（详见 `postmortem/005` 与 `postmortem/006`）。
+
 ---
 
 ## 5. 深度复盘：之前为什么会漏掉核心逻辑？如何根治？
