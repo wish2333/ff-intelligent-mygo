@@ -6,24 +6,29 @@ import (
 )
 
 func renderSettingsPage(st *AppState) {
-	cardStyle := s.Of(
-		s.Width(s.Fill),
-		s.Padding(14),
-		s.Gap(10),
-		s.Background(s.Palette.Surface),
-	)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+		pageHeader(
+			st.T("设置", "Settings"),
+			st.T("配置外部音视频工具路径、并发执行策略、界面外观与系统桌面集成。", "Configure binary paths, worker concurrency, appearance, and native desktop integrations."),
+		)
 
-	ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 		// Binary environment & Doctor card
-		ui.Column().Style(cardStyle).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Column().Style(cardStyle()).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text(st.T("外部工具路径与环境检测", "External Binaries & Environment")).Style(s.Grow(1), s.FontSize(15), s.FontWeight(s.Semibold))
 				ui.Button(st.T("重新检测", "Re-check")).OnClick(func() {
 					st.RefreshDoctor()
 					st.ToastMsg.Set(st.T("已完成环境重新检测", "Environment check refreshed"))
 				})
 			})
-			ui.Text(st.DoctorSummary).Style(s.FontSize(12))
+			ui.Box().Style(
+				s.Width(s.Fill),
+				s.Padding(10),
+				s.Radius(8),
+				s.Background(colCodeBg),
+			).Children(func() {
+				ui.Text(st.DoctorSummary).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Text))
+			})
 
 			pathPickerRow(st, st.T("FFmpeg 路径（留空自动检测）", "FFmpeg Path (blank = auto)"), st.FFmpegPath, false)
 			pathPickerRow(st, st.T("FFprobe 路径（留空自动检测）", "FFprobe Path (blank = auto)"), st.FFprobePath, false)
@@ -31,7 +36,7 @@ func renderSettingsPage(st *AppState) {
 		})
 
 		// Output, concurrency, theme, language, native enhancements
-		ui.Column().Style(cardStyle).Children(func() {
+		ui.Column().Style(cardStyle()).Children(func() {
 			ui.Text(st.T("输出与界面偏好", "Output & Preferences")).Style(s.FontSize(15), s.FontWeight(s.Semibold))
 
 			pathPickerRow(st, st.T("默认输出目录（留空输出到源文件同目录）", "Default Output Directory"), st.DefaultOutputDir, true)
@@ -41,23 +46,81 @@ func renderSettingsPage(st *AppState) {
 					ui.TextInput(st.MaxWorkersText)
 				})
 				fieldCol(st.T("主题外观", "Theme"), func() {
-					ui.Row().Style(s.Gap(6)).Children(func() {
-						ui.Button(st.T("跟随系统", "System")).OnClick(func() { st.ApplyTheme("system") })
-						ui.Button(st.T("浅色", "Light")).OnClick(func() { st.ApplyTheme("light") })
-						ui.Button(st.T("深色", "Dark")).OnClick(func() { st.ApplyTheme("dark") })
+					ui.Dynamic(func() {
+						cur := st.Theme.Get()
+						opts := []struct {
+							id    string
+							label string
+						}{
+							{"system", st.T("跟随系统", "System")},
+							{"light", st.T("浅色", "Light")},
+							{"dark", st.T("深色", "Dark")},
+						}
+						ui.Row().Style(s.Gap(6)).Children(func() {
+							for _, o := range opts {
+								oo := o
+								bg := colNeutralBg
+								fg := colNeutralText
+								if cur == oo.id {
+									bg = s.Palette.Selection
+									fg = s.Palette.Accent
+								}
+								ui.ButtonBase().Style(
+									s.PaddingX(12),
+									s.PaddingY(6),
+									s.Radius(8),
+									s.Cursor(s.CursorPointer),
+									s.Background(bg),
+								).OnClick(func() {
+									st.ApplyTheme(oo.id)
+								}).Children(func() {
+									ui.Text(oo.label).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(fg))
+								})
+							}
+						})
 					})
 				})
 				fieldCol(st.T("界面语言", "Language"), func() {
-					ui.Row().Style(s.Gap(6)).Children(func() {
-						ui.Button("中文").OnClick(func() { st.Language.Set("zh-CN") })
-						ui.Button("English").OnClick(func() { st.Language.Set("en-US") })
+					ui.Dynamic(func() {
+						cur := st.Language.Get()
+						opts := []struct {
+							id    string
+							label string
+						}{
+							{"zh-CN", "中文"},
+							{"en-US", "English"},
+						}
+						ui.Row().Style(s.Gap(6)).Children(func() {
+							for _, o := range opts {
+								oo := o
+								bg := colNeutralBg
+								fg := colNeutralText
+								if cur == oo.id {
+									bg = s.Palette.Selection
+									fg = s.Palette.Accent
+								}
+								ui.ButtonBase().Style(
+									s.PaddingX(12),
+									s.PaddingY(6),
+									s.Radius(8),
+									s.Cursor(s.CursorPointer),
+									s.Background(bg),
+								).OnClick(func() {
+									st.Language.Set(oo.id)
+								}).Children(func() {
+									ui.Text(oo.label).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(fg))
+								})
+							}
+						})
 					})
 				})
 			})
 
-			ui.Row().Style(s.Width(s.Fill), s.Gap(16)).Children(func() {
-				ui.Checkbox(st.KeepAwakeEnabled, st.T("压制任务运行时防止系统休眠 (Power.KeepAwake)", "Keep system awake during encoding (Power.KeepAwake)"))
-				ui.Checkbox(st.NotifyOnDone, st.T("队列全部完成时发送原生系统通知", "Send native notification when queue finishes"))
+			ui.Divider()
+
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				ui.Switch(st.KeepAwakeEnabled, st.T("压制任务运行时防止系统休眠 (Power.KeepAwake)", "Keep system awake during encoding (Power.KeepAwake)"))
+				ui.Switch(st.NotifyOnDone, st.T("队列全部完成时发送原生系统通知", "Send native notification when queue finishes"))
 			})
 
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
@@ -70,8 +133,8 @@ func renderSettingsPage(st *AppState) {
 }
 
 func pathPickerRow(st *AppState, label string, sig *ui.Signal[string], directory bool) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		ui.Text(label).Style(s.FontSize(12))
+	ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+		ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 			ui.TextInput(sig).Style(s.Grow(1))
 			ui.Button(st.T("选择", "Browse")).OnClick(func() {

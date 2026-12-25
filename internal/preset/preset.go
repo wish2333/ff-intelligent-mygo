@@ -31,16 +31,44 @@ func Builtins() []model.Preset {
 	hevc.Transcode.AudioCodec = "aac"
 	hevc.Transcode.AudioBitrate = "160k"
 
+	remux := model.DefaultTaskConfig()
+	remux.Transcode.VideoCodec = "copy"
+	remux.Transcode.AudioCodec = "copy"
+	remux.Transcode.OutputExtension = ".mp4"
+
+	social := model.DefaultTaskConfig()
+	social.Transcode.VideoCodec = "libx264"
+	social.Transcode.QualityMode = "crf"
+	social.Transcode.QualityValue = 28
+	social.Transcode.Preset = "medium"
+	social.Transcode.Resolution = "1280x720"
+	social.Transcode.NoUpscale = true
+	social.Transcode.PixelFormat = "yuv420p"
+	social.Transcode.AudioCodec = "aac"
+	social.Transcode.AudioBitrate = "128k"
+	social.Transcode.StripMetadata = true
+
 	audioOnly := model.DefaultTaskConfig()
-	audioOnly.Transcode.VideoCodec = ""
+	audioOnly.Transcode.VideoCodec = "none"
 	audioOnly.Transcode.AudioCodec = "aac"
 	audioOnly.Transcode.AudioBitrate = "192k"
 	audioOnly.Transcode.OutputExtension = ".m4a"
 
+	gif := model.DefaultTaskConfig()
+	gif.Transcode.VideoCodec = ""
+	gif.Transcode.AudioCodec = "none"
+	gif.Transcode.Framerate = "15"
+	gif.Transcode.Resolution = "640x360"
+	gif.Transcode.NoUpscale = true
+	gif.Transcode.OutputExtension = ".gif"
+
 	return []model.Preset{
-		{ID: "builtin-h264-balanced", Name: "H.264 通用均衡 (CRF 23)", Description: "高兼容性 MP4 输出", Config: h264, IsDefault: true},
-		{ID: "builtin-hevc-compact", Name: "H.265 高压缩 (CRF 26)", Description: "更小体积的 HEVC 输出", Config: hevc, IsDefault: true},
-		{ID: "builtin-audio-m4a", Name: "提取 AAC 音频 (.m4a)", Description: "仅保留音频流", Config: audioOnly, IsDefault: true},
+		{ID: "builtin-h264-balanced", Name: "H.264 通用均衡 (CRF 23)", Description: "高兼容性 MP4 输出，适合日常分享与归档", Config: h264, IsDefault: true},
+		{ID: "builtin-hevc-compact", Name: "H.265 高压缩 (CRF 26)", Description: "更小体积的 HEVC 输出，节省约 30-50% 空间", Config: hevc, IsDefault: true},
+		{ID: "builtin-remux-mp4", Name: "无损换封装 Remux (.mp4)", Description: "音视频流直接拷贝 (-c copy)，秒级完成无画质损失", Config: remux, IsDefault: true},
+		{ID: "builtin-social-720p", Name: "社交小体积 720p (CRF 28)", Description: "限制 720p 防放大 + 清除元数据，适合微信/Discord 发送", Config: social, IsDefault: true},
+		{ID: "builtin-audio-m4a", Name: "提取 AAC 音频 (.m4a)", Description: "剥离视频画面，仅保留高质量 AAC 音频流", Config: audioOnly, IsDefault: true},
+		{ID: "builtin-gif-compact", Name: "视频转 GIF (15fps)", Description: "15fps 轻量化动图输出，自动去除音轨", Config: gif, IsDefault: true},
 	}
 }
 

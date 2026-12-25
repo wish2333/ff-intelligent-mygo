@@ -43,6 +43,8 @@ type TranscodeConfig struct {
 	PixelFormat     string `json:"pixel_format,omitempty"`
 	MaxBitrate      string `json:"max_bitrate,omitempty"`
 	Bufsize         string `json:"bufsize,omitempty"`
+	StripMetadata   bool   `json:"strip_metadata,omitempty"`
+	NoUpscale       bool   `json:"no_upscale,omitempty"`
 }
 
 // DefaultTranscodeConfig returns the standard defaults matching ff-intelligent-neo.

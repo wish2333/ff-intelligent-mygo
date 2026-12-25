@@ -14,17 +14,15 @@ import (
 )
 
 func renderMergePage(st *AppState) {
-	cardStyle := s.Of(
-		s.Width(s.Fill),
-		s.Padding(14),
-		s.Gap(10),
-		s.Background(s.Palette.Surface),
-	)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+		pageHeader(
+			st.T("多视频合并", "Video Merge"),
+			st.T("支持批量拖入与上下重排片段顺序，自动拼接片头片尾，兼容无损与跨规格重编码合并。", "Drop and reorder clips, prepend/append intro & outro, and choose lossless or filter_complex merge."),
+		)
 
-	ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 		// Merge File List & Ordering
 		ui.Box().
-			Style(cardStyle).
+			Style(cardStyle()).
 			OnFileDrop(func(files []string) {
 				if len(files) > 0 {
 					cur := append([]string(nil), st.MergeFiles.Get()...)
@@ -34,8 +32,8 @@ func renderMergePage(st *AppState) {
 				}
 			}).
 			Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					ui.Text(st.T("多视频合并列表（支持拖入与上下重排）", "Video Merge List (Drop & Reorder)")).Style(s.Grow(1), s.FontSize(15), s.FontWeight(s.Semibold))
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Text(st.T("多视频合并列表（支持拖入与上下重排）", "Video Merge List (Drop & Reorder)")).Style(s.Grow(1), s.FontSize(14), s.FontWeight(s.Semibold))
 					ui.PrimaryButton(st.T("添加视频片段", "Add Clips")).OnClick(func() {
 						st.PickFiles(st.T("选择要合并的视频文件", "Select Video Clips to Merge"), true, func(files []string) {
 							cur := append([]string(nil), st.MergeFiles.Get()...)
@@ -51,16 +49,42 @@ func renderMergePage(st *AppState) {
 				ui.Dynamic(func() {
 					files := st.MergeFiles.Get()
 					if len(files) == 0 {
-						ui.Text(st.T("暂无待合并视频，请点击「添加视频片段」或直接拖入多个视频文件（至少 2 个）。", "No clips yet. Click 'Add Clips' or drop at least 2 videos here.")).Style(s.FontSize(12))
+						ui.Column().Style(
+							s.Width(s.Fill),
+							s.Padding(24),
+							s.Gap(6),
+							s.Align(s.Center),
+							s.Radius(8),
+							s.BorderWidth(1),
+							s.BorderStyle(s.Dashed),
+							s.BorderColor(s.Palette.BorderStrong),
+							s.Background(colDropBg),
+						).Children(func() {
+							ui.Text(st.T("将多个视频片段拖入此处，或点击「添加视频片段」", "Drop multiple video clips here, or click 'Add Clips'")).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
+							ui.Text(st.T("建议至少添加 2 个视频文件，支持上移/下移调整拼接顺序", "Add at least 2 clips; reorder freely with Up / Down controls")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+						})
 						return
 					}
 					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 						for i, f := range files {
 							idx := i
 							filePath := f
-							ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-								ui.Badge(fmt.Sprintf("#%d", idx+1))
-								ui.Text(filepath.Base(filePath) + "  (" + filePath + ")").Style(s.Grow(1), s.FontSize(12))
+							ui.Row().Style(
+								s.Width(s.Fill),
+								s.Align(s.Center),
+								s.PaddingX(10),
+								s.PaddingY(8),
+								s.Gap(8),
+								s.Radius(8),
+								s.Background(colCodeBg),
+							).Children(func() {
+								ui.Box().Style(s.PaddingX(8), s.PaddingY(2), s.Radius(999), s.Background(s.Palette.Selection)).Children(func() {
+									ui.Text(fmt.Sprintf("#%d", idx+1)).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
+								})
+								ui.Column().Style(s.Grow(1), s.Gap(1)).Children(func() {
+									ui.Text(filepath.Base(filePath)).Style(s.FontSize(13), s.FontWeight(s.Semibold))
+									ui.Text(filePath).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+								})
 								ui.Button(st.T("上移", "Up")).OnClick(func() {
 									st.MoveMergeFile(idx, -1)
 								})
@@ -77,8 +101,8 @@ func renderMergePage(st *AppState) {
 			})
 
 		// Merge Options + Intro / Outro
-		ui.Column().Style(cardStyle).Children(func() {
-			ui.Text(st.T("合并模式与片头/片尾", "Merge Mode & Intro / Outro")).Style(s.FontSize(15), s.FontWeight(s.Semibold))
+		ui.Column().Style(cardStyle()).Children(func() {
+			ui.Text(st.T("合并模式与片头/片尾", "Merge Mode & Intro / Outro")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
 
 			ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 				fieldCol(st.T("合并模式", "Merge Mode"), func() {
@@ -123,24 +147,23 @@ func renderMergePage(st *AppState) {
 			})
 		})
 
-		// Live Preview
-		ui.Column().Style(cardStyle).Children(func() {
-			ui.Text(st.T("实时合并命令预览", "Live Merge Command Preview")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-			ui.Dynamic(func() {
-				cfg := buildMergeConfig(st)
-				sample := "clip1.mp4"
-				if len(cfg.Merge.FileList) > 0 {
-					sample = cfg.Merge.FileList[0]
-				} else {
-					cfg.Merge.FileList = []string{"clip1.mp4", "clip2.mp4"}
-				}
-				res, err := ffmpeg.BuildCommandWithDuration("ffmpeg", sample, "", cfg, 0, true)
-				if err != nil {
-					ui.Text(st.T("配置校验提示: ", "Validation: ") + err.Error()).Style(s.FontSize(12))
-					return
-				}
-				ui.Text(res.Command).Style(s.FontSize(11))
-			})
+		// Live Preview with Copy
+		ui.Dynamic(func() {
+			cfg := buildMergeConfig(st)
+			sample := "clip1.mp4"
+			if len(cfg.Merge.FileList) > 0 {
+				sample = cfg.Merge.FileList[0]
+			} else {
+				cfg.Merge.FileList = []string{"clip1.mp4", "clip2.mp4"}
+			}
+			res, err := ffmpeg.BuildCommandWithDuration("ffmpeg", sample, "", cfg, 0, true)
+			cmdText, errMsg := "", ""
+			if err != nil {
+				errMsg = err.Error()
+			} else {
+				cmdText = res.Command
+			}
+			commandPreviewCard(st, st.T("实时合并命令预览", "Live Merge Command Preview"), cmdText, errMsg, "")
 		})
 	})
 }

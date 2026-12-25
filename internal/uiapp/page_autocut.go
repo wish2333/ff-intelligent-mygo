@@ -12,18 +12,13 @@ import (
 )
 
 func renderAutoCutPage(st *AppState) {
-	cardStyle := s.Of(
-		s.Width(s.Fill),
-		s.Padding(14),
-		s.Gap(10),
-		s.Background(s.Palette.Surface),
-	)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+		pageHeader(
+			st.T("智能自动剪辑 (Auto-Editor)", "Smart Auto-Cut (Auto-Editor)"),
+			st.T("自动识别并裁剪口播视频中的静音片段或静止画面，支持队列并发执行与实时进度条。", "Automatically trim silent or static segments with queued execution and live progress."),
+		)
 
-	ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-		ui.Column().Style(cardStyle).Children(func() {
-			ui.Text(st.T("智能自动剪辑 (Auto-Editor)", "Smart Auto-Cut (Auto-Editor)")).Style(s.FontSize(15), s.FontWeight(s.Semibold))
-			ui.Text(st.T("自动识别并裁剪口播视频中的静音片段或静止画面，支持队列并发执行与实时进度条。", "Automatically cut silent or static segments with queued execution and live progress.")).Style(s.FontSize(12))
-
+		ui.Column().Style(cardStyle()).Children(func() {
 			pathPickerRow(st, st.T("输入音视频文件 (.mp4/.mov/.mkv/.mp3/.wav)", "Input Media File"), st.ACInputPath, false)
 
 			ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
@@ -72,8 +67,8 @@ func renderAutoCutPage(st *AppState) {
 			})
 
 			ui.Row().Style(s.Width(s.Fill), s.Gap(16)).Children(func() {
-				ui.Checkbox(st.ACFaststart, st.T("启用 MP4 Faststart（推荐）", "Enable MP4 Faststart"))
-				ui.Checkbox(st.ACNoCache, st.T("禁用分析缓存 (--no-cache)", "Disable cache (--no-cache)"))
+				ui.Switch(st.ACFaststart, st.T("启用 MP4 Faststart（推荐）", "Enable MP4 Faststart"))
+				ui.Switch(st.ACNoCache, st.T("禁用分析缓存 (--no-cache)", "Disable cache (--no-cache)"))
 			})
 
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
@@ -96,19 +91,16 @@ func renderAutoCutPage(st *AppState) {
 			})
 		})
 
-		// Live Auto-Editor Command Preview
-		ui.Column().Style(cardStyle).Children(func() {
-			ui.Text(st.T("实时 Auto-Editor 命令预览", "Live Auto-Editor Command Preview")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-			ui.Dynamic(func() {
-				params := st.CurrentAutoEditorParams()
-				params.PreviewMode = true
-				sample := strings.TrimSpace(st.ACInputPath.Get())
-				if sample == "" {
-					sample = "input.mp4"
-				}
-				argv := autoeditor.BuildCommand(sample, params, "auto-editor", "")
-				ui.Text(strings.Join(argv, " ")).Style(s.FontSize(11))
-			})
+		// Live Auto-Editor Command Preview with Copy
+		ui.Dynamic(func() {
+			params := st.CurrentAutoEditorParams()
+			params.PreviewMode = true
+			sample := strings.TrimSpace(st.ACInputPath.Get())
+			if sample == "" {
+				sample = "input.mp4"
+			}
+			argv := autoeditor.BuildCommand(sample, params, "auto-editor", "")
+			commandPreviewCard(st, st.T("实时 Auto-Editor 命令预览", "Live Auto-Editor Command Preview"), strings.Join(argv, " "), "", "")
 		})
 	})
 }

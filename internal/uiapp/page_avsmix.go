@@ -11,17 +11,13 @@ import (
 )
 
 func renderAvsMixPage(st *AppState) {
-	cardStyle := s.Of(
-		s.Width(s.Fill),
-		s.Padding(14),
-		s.Gap(10),
-		s.Background(s.Palette.Surface),
-	)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+		pageHeader(
+			st.T("音视频混流与字幕压制", "Audio/Video Mix & Subtitles"),
+			st.T("将外部音轨与软/硬字幕封装或烧录到主视频中，一键加入队列。", "Mux external audio tracks and soft/hard subtitles into your primary video."),
+		)
 
-	ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-		ui.Column().Style(cardStyle).Children(func() {
-			ui.Text(st.T("音视频混流与字幕压制", "Audio/Video Mix & Subtitles")).Style(s.FontSize(15), s.FontWeight(s.Semibold))
-
+		ui.Column().Style(cardStyle()).Children(func() {
 			pathPickerRow(st, st.T("主视频文件", "Primary Video File"), st.AvsVideoPath, false)
 			pathPickerRow(st, st.T("外部音轨文件（可选，如 .mp3/.aac/.wav）", "External Audio File (optional)"), st.AvsAudioPath, false)
 			pathPickerRow(st, st.T("字幕文件（可选，如 .srt/.ass/.vtt）", "Subtitle File (optional)"), st.AvsSubtitlePath, false)
@@ -39,7 +35,7 @@ func renderAvsMixPage(st *AppState) {
 					ui.TextInput(st.AvsSubtitleLang)
 				})
 				fieldCol(st.T("音轨处理", "Audio Handling"), func() {
-					ui.Checkbox(st.AvsReplaceAudio, st.T("替换原视频音轨", "Replace original audio"))
+					ui.Switch(st.AvsReplaceAudio, st.T("替换原视频音轨", "Replace original audio"))
 				})
 			})
 
@@ -61,22 +57,21 @@ func renderAvsMixPage(st *AppState) {
 			})
 		})
 
-		// Live Command Preview
-		ui.Column().Style(cardStyle).Children(func() {
-			ui.Text(st.T("实时混流命令预览", "Live AvsMix Command Preview")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-			ui.Dynamic(func() {
-				cfg := buildAvsMixConfig(st)
-				sample := strings.TrimSpace(st.AvsVideoPath.Get())
-				if sample == "" {
-					sample = "input.mp4"
-				}
-				res, err := ffmpeg.BuildCommandWithDuration("ffmpeg", sample, "", cfg, 0, true)
-				if err != nil {
-					ui.Text(st.T("配置校验提示: ", "Validation: ") + err.Error()).Style(s.FontSize(12))
-					return
-				}
-				ui.Text(res.Command).Style(s.FontSize(11))
-			})
+		// Live Command Preview with Copy
+		ui.Dynamic(func() {
+			cfg := buildAvsMixConfig(st)
+			sample := strings.TrimSpace(st.AvsVideoPath.Get())
+			if sample == "" {
+				sample = "input.mp4"
+			}
+			res, err := ffmpeg.BuildCommandWithDuration("ffmpeg", sample, "", cfg, 0, true)
+			cmdText, errMsg := "", ""
+			if err != nil {
+				errMsg = err.Error()
+			} else {
+				cmdText = res.Command
+			}
+			commandPreviewCard(st, st.T("实时混流命令预览", "Live AvsMix Command Preview"), cmdText, errMsg, "")
 		})
 	})
 }

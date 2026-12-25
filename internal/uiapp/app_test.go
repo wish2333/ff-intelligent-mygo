@@ -4,22 +4,30 @@ import (
 	"strings"
 	"testing"
 
+	"ff-intelligent-mygo/internal/model"
+
 	"github.com/egoist/mygo/ui"
 )
 
 func TestRootViewAllSevenPagesNavigation(t *testing.T) {
-	tt := ui.NewTester(RootView, 1180, 760)
+	tt := ui.NewTester(RootView, 1220, 780)
 
 	if !tt.HasText("FF Intelligent") || !tt.HasText("任务队列") {
 		t.Fatalf("expected sidebar and queue page on startup, got: %q", tt.Texts())
 	}
 
-	// 1. Command Config + 3 sub-tabs
+	// 1. Command Config + 3 sub-tabs + Copy Command feedback
 	if err := tt.Click("命令配置"); err != nil {
 		t.Fatalf("click 命令配置 failed: %v", err)
 	}
 	if !tt.HasText("编码与质量参数") {
 		t.Fatalf("expected transcode tab on Command Config page, got: %q", tt.Texts())
+	}
+	if err := tt.Click("复制命令"); err != nil {
+		t.Fatalf("click 复制命令 failed: %v", err)
+	}
+	if !tt.HasText("已复制命令到剪贴板") {
+		t.Fatalf("expected copy toast feedback, got: %q", tt.Texts())
 	}
 	if err := tt.Click("滤镜与画幅"); err != nil {
 		t.Fatalf("click 滤镜与画幅 failed: %v", err)
@@ -85,15 +93,15 @@ func TestRootViewAllSevenPagesNavigation(t *testing.T) {
 	}
 }
 
-func TestImportFilesAndMergeReorder(t *testing.T) {
+func TestImportFilesCompletedMetricsAndFilters(t *testing.T) {
 	var st *AppState
 	tt := ui.NewTester(func() {
 		st = NewAppState()
 		st.ApplyTheme(st.Theme.Get())
 		renderShell(st)
-	}, 1180, 760)
+	}, 1220, 780)
 
-	// Simulate importing files from a background goroutine via PostUI (exact path used by native Dialog.Open)
+	// Simulate importing files from a background goroutine via PostUI
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -107,6 +115,35 @@ func TestImportFilesAndMergeReorder(t *testing.T) {
 	joined := strings.Join(tt.Texts(), "\n")
 	if !strings.Contains(joined, "demo_clip_1.mp4") || !strings.Contains(joined, "demo_clip_2.mp4") {
 		t.Fatalf("expected imported files to render in queue without crashing, got: %s", joined)
+	}
+
+	// Simulate a completed task with size compression metrics and output file path
+	st.PostUI(func() {
+		tasks := st.Queue.List()
+		if len(tasks) > 0 {
+			tasks[0].FileSizeBytes = 100 * 1024 * 1024
+			tasks[0].OutputFileSizeBytes = 60 * 1024 * 1024
+			tasks[0].OutputPath = "/tmp/demo_clip_1_out.mp4"
+			_, _ = tasks[0].Transition(model.StateRunning)
+			_, _ = tasks[0].Transition(model.StateCompleted)
+			st.Bump()
+		}
+	})
+	tt.Frame()
+
+	joined = strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(joined, "60.0 MB (-40.0%)") || !strings.Contains(joined, "定位文件") {
+		t.Fatalf("expected completed compression metric and reveal button, got: %s", joined)
+	}
+
+	// Verify status filter pill works ("已完成 1" should hide pending demo_clip_2.mp4)
+	st.PostUI(func() {
+		st.QueueFilter.Set("completed")
+	})
+	tt.Frame()
+	joined = strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(joined, "demo_clip_1.mp4") || strings.Contains(joined, "demo_clip_2.mp4") {
+		t.Fatalf("expected completed filter to show only demo_clip_1.mp4, got: %s", joined)
 	}
 
 	// Switch to Merge page, populate clips, and verify reordering

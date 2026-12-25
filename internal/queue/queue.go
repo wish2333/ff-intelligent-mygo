@@ -114,6 +114,24 @@ func (q *Queue) Remove(id string) error {
 	return fmt.Errorf("task not found: %s", id)
 }
 
+// MoveTask shifts a task up (delta < 0) or down (delta > 0) in the queue and persists.
+func (q *Queue) MoveTask(id string, delta int) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for i, t := range q.tasks {
+		if t.ID == id {
+			target := i + delta
+			if target < 0 || target >= len(q.tasks) {
+				return false
+			}
+			q.tasks[i], q.tasks[target] = q.tasks[target], q.tasks[i]
+			_ = q.saveLocked()
+			return true
+		}
+	}
+	return false
+}
+
 // Summary returns counts by state.
 func (q *Queue) Summary() Summary {
 	q.mu.RLock()

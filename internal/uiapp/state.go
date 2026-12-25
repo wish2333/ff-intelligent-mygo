@@ -32,6 +32,8 @@ type AppState struct {
 	LogTaskID       *ui.Signal[string]
 	DragHover       *ui.Signal[bool]
 	KeepAwakeActive *ui.Signal[bool]
+	QueueFilter     *ui.Signal[string] // "all" | "pending" | "running" | "completed" | "failed"
+	QueueSearch     *ui.Signal[string]
 
 	// Runtime handles (main-thread marshaling & native desktop integration)
 	nativeRuntime    bool
@@ -155,6 +157,8 @@ func NewAppState() *AppState {
 		LogTaskID:         ui.NewSignal(""),
 		DragHover:         ui.NewSignal(false),
 		KeepAwakeActive:   ui.NewSignal(false),
+		QueueFilter:       ui.NewSignal("all"),
+		QueueSearch:       ui.NewSignal(""),
 		uiCtx:             ui.Current(),
 		Queue:             q,
 		FFmpegPath:        ui.NewSignal(settings.FFmpegPath),
@@ -298,6 +302,42 @@ func (s *AppState) PickDirectory(title string, onPicked func(string)) {
 			onPicked(dirs[0])
 		})
 	}()
+}
+
+// CopyText copies text to the native system clipboard and shows a toast confirmation.
+func (s *AppState) CopyText(text, toast string) {
+	if s.nativeRuntime && text != "" {
+		mygo.Clipboard.WriteText(text)
+	}
+	if toast != "" {
+		s.ToastMsg.Set(toast)
+	}
+}
+
+// OpenOutputFile opens a finished media file with the system default player.
+func (s *AppState) OpenOutputFile(path string) {
+	if path == "" {
+		return
+	}
+	if s.nativeRuntime {
+		go func() {
+			_ = mygo.Shell.OpenPath(path)
+		}()
+	}
+	s.ToastMsg.Set(s.T("已调用系统默认程序打开", "Opened with default app"))
+}
+
+// RevealOutputFile highlights a finished media file in Finder / Explorer.
+func (s *AppState) RevealOutputFile(path string) {
+	if path == "" {
+		return
+	}
+	if s.nativeRuntime {
+		go func() {
+			mygo.Shell.ShowItemInFolder(path)
+		}()
+	}
+	s.ToastMsg.Set(s.T("已在文件夹中定位输出文件", "Revealed output file in folder"))
 }
 
 // handleActiveChange manages Power.KeepAwake and completion system notifications on the UI thread.

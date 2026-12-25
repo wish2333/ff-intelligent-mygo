@@ -11,18 +11,13 @@ import (
 )
 
 func renderCustomCommandPage(st *AppState) {
-	cardStyle := s.Of(
-		s.Width(s.Fill),
-		s.Padding(14),
-		s.Gap(10),
-		s.Background(s.Palette.Surface),
-	)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+		pageHeader(
+			st.T("自定义 FFmpeg 参数", "Custom FFmpeg Command"),
+			st.T("自动拆分输入侧参数（如 -ss/-hwaccel）与输出侧参数，无需手写 -i 与输出路径。", "Input-side flags (-ss/-hwaccel) and output flags are split automatically; omit -i and output path."),
+		)
 
-	ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-		ui.Column().Style(cardStyle).Children(func() {
-			ui.Text(st.T("自定义 FFmpeg 参数", "Custom FFmpeg Command")).Style(s.FontSize(15), s.FontWeight(s.Semibold))
-			ui.Text(st.T("支持输入侧参数（如 -ss/-hwaccel）与输出侧参数自动拆分，无需手动写 -i 和输出路径。", "Input-side flags (e.g. -ss/-hwaccel) and output flags are split automatically; omit -i and output path.")).Style(s.FontSize(12))
-
+		ui.Column().Style(cardStyle()).Children(func() {
 			pathPickerRow(st, st.T("输入文件", "Input File"), st.CustomInputPath, false)
 
 			ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
@@ -51,22 +46,21 @@ func renderCustomCommandPage(st *AppState) {
 			})
 		})
 
-		// Live Preview
-		ui.Column().Style(cardStyle).Children(func() {
-			ui.Text(st.T("实时自定义命令预览", "Live Custom Command Preview")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-			ui.Dynamic(func() {
-				cfg := buildCustomConfig(st)
-				sample := strings.TrimSpace(st.CustomInputPath.Get())
-				if sample == "" {
-					sample = "input.mp4"
-				}
-				res, err := ffmpeg.BuildCommandWithDuration("ffmpeg", sample, "", cfg, 0, true)
-				if err != nil {
-					ui.Text(st.T("配置校验提示: ", "Validation: ") + err.Error()).Style(s.FontSize(12))
-					return
-				}
-				ui.Text(res.Command).Style(s.FontSize(11))
-			})
+		// Live Preview with Copy
+		ui.Dynamic(func() {
+			cfg := buildCustomConfig(st)
+			sample := strings.TrimSpace(st.CustomInputPath.Get())
+			if sample == "" {
+				sample = "input.mp4"
+			}
+			res, err := ffmpeg.BuildCommandWithDuration("ffmpeg", sample, "", cfg, 0, true)
+			cmdText, errMsg := "", ""
+			if err != nil {
+				errMsg = err.Error()
+			} else {
+				cmdText = res.Command
+			}
+			commandPreviewCard(st, st.T("实时自定义命令预览", "Live Custom Command Preview"), cmdText, errMsg, "")
 		})
 	})
 }

@@ -11,13 +11,6 @@ import (
 )
 
 func renderConfigPage(st *AppState) {
-	cardStyle := s.Of(
-		s.Width(s.Fill),
-		s.Padding(14),
-		s.Gap(10),
-		s.Background(s.Palette.Surface),
-	)
-
 	presets, _ := preset.List()
 	presetIDs := make([]string, 0, len(presets))
 	presetNames := make(map[string]string, len(presets))
@@ -26,12 +19,48 @@ func renderConfigPage(st *AppState) {
 		presetNames[p.ID] = p.Name
 	}
 
-	ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+		pageHeader(
+			st.T("命令配置", "Command Config"),
+			st.T("配置视频/音频编码、滤镜与横竖屏画幅、时间裁剪，实时预览并校验 FFmpeg 命令。", "Configure codecs, filters, aspect conversion, and clipping with live command validation."),
+		)
+
 		// Sub-tab bar + Preset selector
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-			ui.Button(st.T("转码参数", "Transcode")).OnClick(func() { st.ConfigTab.Set("transcode") })
-			ui.Button(st.T("滤镜与画幅", "Filters")).OnClick(func() { st.ConfigTab.Set("filters") })
-			ui.Button(st.T("视频裁剪", "Clip")).OnClick(func() { st.ConfigTab.Set("clip") })
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Dynamic(func() {
+				cur := st.ConfigTab.Get()
+				tabs := []struct {
+					id    string
+					label string
+				}{
+					{"transcode", st.T("转码参数", "Transcode")},
+					{"filters", st.T("滤镜与画幅", "Filters")},
+					{"clip", st.T("视频裁剪", "Clip")},
+				}
+				ui.Row().Style(s.Gap(6)).Children(func() {
+					for _, tb := range tabs {
+						t := tb
+						bg := colNeutralBg
+						fg := colNeutralText
+						if cur == t.id {
+							bg = s.Palette.Selection
+							fg = s.Palette.Accent
+						}
+						ui.ButtonBase().Style(
+							s.PaddingX(14),
+							s.PaddingY(7),
+							s.Radius(8),
+							s.Cursor(s.CursorPointer),
+							s.Background(bg),
+						).OnClick(func() {
+							st.ConfigTab.Set(t.id)
+						}).Children(func() {
+							ui.Text(t.label).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(fg))
+						})
+					}
+				})
+			})
+
 			ui.Spacer()
 			ui.SelectNamed(st.SelectedPreset, presetIDs, func(id string) string {
 				if name, ok := presetNames[id]; ok {
@@ -48,42 +77,45 @@ func renderConfigPage(st *AppState) {
 		ui.DynamicOn(func() string { return st.ConfigTab.Get() }, func(tab string) {
 			switch tab {
 			case "filters":
-				renderFiltersTab(st, cardStyle)
+				renderFiltersTab(st)
 			case "clip":
-				renderClipTab(st, cardStyle)
+				renderClipTab(st)
 			default:
-				renderTranscodeTab(st, cardStyle)
+				renderTranscodeTab(st)
 			}
 		})
 
-		// Live FFmpeg Command Preview + Real-time Validation Banner
-		ui.Column().Style(cardStyle).Children(func() {
-			ui.Text(st.T("实时 FFmpeg 命令预览与规则校验", "Live FFmpeg Command Preview & Validation")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-			ui.Dynamic(func() {
-				cfg := st.CurrentConfig()
-				val := ffmpeg.ValidateConfigDetailed(cfg, ffmpeg.ValidationContext{PreviewMode: true})
-				ffBin, _ := ffmpeg.ResolveBinary("ffmpeg", st.FFmpegPath.Get())
-				res, err := ffmpeg.BuildCommandWithDuration(ffBin, "input.mp4", "", cfg, 0, true)
+		// Live FFmpeg Command Preview + Copy + Validation
+		ui.Dynamic(func() {
+			cfg := st.CurrentConfig()
+			val := ffmpeg.ValidateConfigDetailed(cfg, ffmpeg.ValidationContext{PreviewMode: true})
+			ffBin, _ := ffmpeg.ResolveBinary("ffmpeg", st.FFmpegPath.Get())
+			res, err := ffmpeg.BuildCommandWithDuration(ffBin, "input.mp4", "", cfg, 0, true)
 
-				if err != nil {
-					ui.Text(st.T("校验错误: ", "Validation error: ") + err.Error()).Style(s.FontSize(12))
-				} else {
-					ui.Text(res.Command).Style(s.FontSize(12))
-				}
-				if len(val.Warnings) > 0 {
-					var msgs []string
-					for _, w := range val.Warnings {
-						msgs = append(msgs, w.Message)
-					}
-					ui.Text(st.T("注意: ", "Warning: ") + strings.Join(msgs, " | ")).Style(s.FontSize(11))
-				}
-			})
+			errMsg := ""
+			cmdText := ""
+			if err != nil {
+				errMsg = err.Error()
+			} else {
+				cmdText = res.Command
+			}
+			var warnMsgs []string
+			for _, w := range val.Warnings {
+				warnMsgs = append(warnMsgs, w.Message)
+			}
+			commandPreviewCard(
+				st,
+				st.T("实时 FFmpeg 命令预览与规则校验", "Live FFmpeg Command Preview & Validation"),
+				cmdText,
+				errMsg,
+				strings.Join(warnMsgs, " | "),
+			)
 		})
 	})
 }
 
-func renderTranscodeTab(st *AppState, cardStyle s.Attr) {
-	ui.Column().Style(cardStyle).Children(func() {
+func renderTranscodeTab(st *AppState) {
+	ui.Column().Style(cardStyle()).Children(func() {
 		ui.Text(st.T("编码与质量参数", "Encoding & Quality")).Style(s.FontSize(15), s.FontWeight(s.Semibold))
 
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
@@ -136,8 +168,8 @@ func renderTranscodeTab(st *AppState, cardStyle s.Attr) {
 	})
 }
 
-func renderFiltersTab(st *AppState, cardStyle s.Attr) {
-	ui.Column().Style(cardStyle).Children(func() {
+func renderFiltersTab(st *AppState) {
+	ui.Column().Style(cardStyle()).Children(func() {
 		ui.Text(st.T("画面滤镜、横竖屏转换与音频处理", "Video Filters, Aspect Convert & Audio")).Style(s.FontSize(15), s.FontWeight(s.Semibold))
 
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
@@ -194,7 +226,7 @@ func renderFiltersTab(st *AppState, cardStyle s.Attr) {
 				ui.TextInput(st.Volume)
 			})
 			fieldCol(st.T("响度归一化 (EBU R128)", "Loudnorm"), func() {
-				ui.Checkbox(st.AudioNormalize, st.T("启用 loudnorm", "Enable loudnorm"))
+				ui.Switch(st.AudioNormalize, st.T("启用 loudnorm", "Enable loudnorm"))
 			})
 			fieldCol(st.T("目标响度 (LUFS)", "Target LUFS"), func() {
 				ui.TextInput(st.TargetLoudness)
@@ -203,10 +235,10 @@ func renderFiltersTab(st *AppState, cardStyle s.Attr) {
 	})
 }
 
-func renderClipTab(st *AppState, cardStyle s.Attr) {
-	ui.Column().Style(cardStyle).Children(func() {
+func renderClipTab(st *AppState) {
+	ui.Column().Style(cardStyle()).Children(func() {
 		ui.Text(st.T("视频裁剪（精确截取 / 去片头片尾）", "Video Clipping")).Style(s.FontSize(15), s.FontWeight(s.Semibold))
-		ui.Checkbox(st.ClipEnabled, st.T("启用视频裁剪", "Enable Clipping"))
+		ui.Switch(st.ClipEnabled, st.T("启用视频裁剪", "Enable Clipping"))
 
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 			fieldCol(st.T("裁剪模式", "Clip Mode"), func() {
@@ -219,15 +251,15 @@ func renderClipTab(st *AppState, cardStyle s.Attr) {
 				ui.TextInput(st.ClipEnd)
 			})
 			fieldCol(st.T("无损拷贝", "Lossless"), func() {
-				ui.Checkbox(st.ClipUseCopy, st.T("使用 -c copy", "Use -c copy"))
+				ui.Switch(st.ClipUseCopy, st.T("使用 -c copy", "Use -c copy"))
 			})
 		})
 	})
 }
 
 func fieldCol(label string, control func()) {
-	ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
-		ui.Text(label).Style(s.FontSize(12))
+	ui.Column().Style(s.Grow(1), s.Gap(5)).Children(func() {
+		ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
 		control()
 	})
 }
