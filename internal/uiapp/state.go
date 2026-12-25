@@ -484,19 +484,101 @@ func (s *AppState) OnVideoCodecChange(codec string) {
 		s.Bufsize.Set("")
 		return
 	}
+	if spec, ok := ffmpeg.GetVideoCodecSpec(c); ok {
+		s.QualityMode.Set(spec.DefaultQualityMode)
+		s.QualityValue.Set(spec.DefaultQualityValue)
+		s.SpeedPreset.Set(spec.DefaultPreset)
+		if spec.DefaultQualityMode != "" {
+			s.VideoBitrate.Set("")
+		}
+		return
+	}
 	if mode, val := recommendedQualityForCodec(c); mode != "" {
 		s.QualityMode.Set(mode)
 		s.QualityValue.Set(val)
 	}
 }
 
-// OnAudioCodecChange clears audio bitrate when switching to copy or none.
+// OnAudioCodecChange clears audio bitrate when switching to lossless, copy, or none.
 func (s *AppState) OnAudioCodecChange(codec string) {
 	c := strings.ToLower(strings.TrimSpace(codec))
-	if c == "copy" || c == "none" {
+	if c == "copy" || c == "none" || ffmpeg.IsLosslessAudioCodec(c) {
 		s.AudioBitrate.Set("")
-	} else if strings.TrimSpace(s.AudioBitrate.Get()) == "" && c != "flac" && c != "alac" {
+	} else if strings.TrimSpace(s.AudioBitrate.Get()) == "" {
 		s.AudioBitrate.Set("192k")
+	}
+}
+
+// OnOutputExtChange reconciles obvious container vs codec conflicts when user switches output format.
+func (s *AppState) OnOutputExtChange(ext string) {
+	e := strings.ToLower(strings.TrimSpace(ext))
+	switch {
+	case e == ".webm":
+		vc := strings.ToLower(strings.TrimSpace(s.VideoCodec.Get()))
+		if vc != "" && vc != "copy" && vc != "none" && !strings.Contains(vc, "vp") && !strings.Contains(vc, "av1") {
+			s.VideoCodec.Set("libvpx-vp9")
+			s.OnVideoCodecChange("libvpx-vp9")
+		}
+		ac := strings.ToLower(strings.TrimSpace(s.AudioCodec.Get()))
+		if ac != "" && ac != "copy" && ac != "none" && !strings.Contains(ac, "opus") && !strings.Contains(ac, "vorbis") {
+			s.AudioCodec.Set("libopus")
+			s.OnAudioCodecChange("libopus")
+		}
+	case e == ".gif":
+		s.VideoCodec.Set("")
+		s.QualityMode.Set("")
+		s.QualityValue.Set("")
+		s.SpeedPreset.Set("")
+		s.AudioCodec.Set("none")
+		s.OnAudioCodecChange("none")
+	case ffmpeg.IsAudioOnlyExtension(e):
+		s.VideoCodec.Set("none")
+		s.OnVideoCodecChange("none")
+		if e == ".flac" {
+			s.AudioCodec.Set("flac")
+			s.OnAudioCodecChange("flac")
+		} else if e == ".mp3" {
+			s.AudioCodec.Set("libmp3lame")
+			s.OnAudioCodecChange("libmp3lame")
+		}
+	}
+}
+
+// OnQualityModeChange clears VideoBitrate when enabling constant quality to avoid rate-control conflict.
+func (s *AppState) OnQualityModeChange(mode string) {
+	if strings.TrimSpace(mode) != "" {
+		s.VideoBitrate.Set("")
+	}
+}
+
+// OnVideoBitrateChange clears QualityMode/QualityValue when choosing an explicit target video bitrate.
+func (s *AppState) OnVideoBitrateChange(br string) {
+	if strings.TrimSpace(br) != "" {
+		s.QualityMode.Set("")
+		s.QualityValue.Set("")
+	}
+}
+
+// OnAspectConvertChange clears mutually exclusive filters (rotate, crop, watermark) when aspect convert is active.
+func (s *AppState) OnAspectConvertChange(mode string) {
+	if strings.TrimSpace(mode) != "" {
+		s.Rotate.Set("")
+		s.Crop.Set("")
+		s.WatermarkPath.Set("")
+		if strings.TrimSpace(s.TargetResolution.Get()) == "" {
+			if strings.HasPrefix(mode, "H2V") {
+				s.TargetResolution.Set("1080x1920")
+			} else if strings.HasPrefix(mode, "V2H") {
+				s.TargetResolution.Set("1920x1080")
+			}
+		}
+	}
+}
+
+// OnRotateChange clears mutually exclusive AspectConvert when rotation is selected.
+func (s *AppState) OnRotateChange(rot string) {
+	if strings.TrimSpace(rot) != "" {
+		s.AspectConvert.Set("")
 	}
 }
 

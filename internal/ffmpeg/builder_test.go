@@ -228,3 +228,61 @@ func TestStripMetadataNoUpscaleAndCustomCodecWarning(t *testing.T) {
 		t.Fatalf("expected no-upscale scale filter in %s", res.Command)
 	}
 }
+
+func TestConflictGuardsLosslessAudioCodecPresetAndVP9(t *testing.T) {
+	// 1. Lossless FLAC skips -b:a and emits warning
+	cfg := model.DefaultTaskConfig()
+	cfg.Transcode.AudioCodec = "flac"
+	cfg.Transcode.AudioBitrate = "320k"
+	res, err := BuildCommand("ffmpeg", "in.mp4", "out.mkv", cfg)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.Contains(res.Command, "-b:a") {
+		t.Fatalf("expected -b:a to be skipped for lossless flac, got: %s", res.Command)
+	}
+	if len(res.Warnings) == 0 {
+		t.Fatalf("expected warning when AudioBitrate is set with lossless flac")
+	}
+
+	// 2. VideoToolbox rejects -crf (must use -q:v) and skips -preset
+	cfgVT := model.DefaultTaskConfig()
+	cfgVT.Transcode.VideoCodec = "h264_videotoolbox"
+	cfgVT.Transcode.QualityMode = "crf"
+	cfgVT.Transcode.QualityValue = 23
+	if errs := ValidateConfig(cfgVT); len(errs) == 0 {
+		t.Fatalf("expected error for crf with h264_videotoolbox")
+	}
+	cfgVT.Transcode.QualityMode = "q"
+	cfgVT.Transcode.QualityValue = 65
+	cfgVT.Transcode.Preset = "medium"
+	resVT, err := BuildCommand("ffmpeg", "in.mp4", "out.mp4", cfgVT)
+	if err != nil {
+		t.Fatalf("unexpected videotoolbox error: %v", err)
+	}
+	if strings.Contains(resVT.Command, "-preset") {
+		t.Fatalf("expected -preset to be skipped for h264_videotoolbox, got: %s", resVT.Command)
+	}
+
+	// 3. libvpx-vp9 CRF auto-emits -b:v 0
+	cfgVP9 := model.DefaultTaskConfig()
+	cfgVP9.Transcode.VideoCodec = "libvpx-vp9"
+	cfgVP9.Transcode.AudioCodec = "libopus"
+	cfgVP9.Transcode.OutputExtension = ".webm"
+	cfgVP9.Transcode.QualityMode = "crf"
+	cfgVP9.Transcode.QualityValue = 30
+	resVP9, err := BuildCommand("ffmpeg", "in.mp4", "out.webm", cfgVP9)
+	if err != nil {
+		t.Fatalf("unexpected vp9 error: %v", err)
+	}
+	if !strings.Contains(resVP9.Command, "-crf 30 -b:v 0") {
+		t.Fatalf("expected -crf 30 -b:v 0 for libvpx-vp9, got: %s", resVP9.Command)
+	}
+
+	// 4. .webm rejects libx264
+	cfgBadWebm := model.DefaultTaskConfig()
+	cfgBadWebm.Transcode.OutputExtension = ".webm"
+	if errs := ValidateConfig(cfgBadWebm); len(errs) == 0 {
+		t.Fatalf("expected error for libx264 in .webm container")
+	}
+}

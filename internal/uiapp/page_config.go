@@ -35,7 +35,7 @@ func renderConfigPage(st *AppState) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
 		pageHeader(
 			st.T("命令配置", "Command Config"),
-			st.T("所有参数均支持自由输入与分组联想筛选；内置硬件编码感知、预设管理与实时命令校验。", "All parameters support free-text entry and grouped autocomplete with HW awareness, presets, and live validation."),
+			st.T("所有参数均支持自由输入与分组联想筛选；内置硬件编码感知、参数冲突防护与实时命令校验。", "All parameters support free-text entry and grouped autocomplete with HW awareness, conflict guards, and live validation."),
 		)
 
 		// Sub-tab bar + Grouped Preset Manager
@@ -224,61 +224,55 @@ func renderTranscodeTab(st *AppState) {
 				fieldCol(st.T("封装格式", "Output Ext"), func() {
 					GroupedCombo(st.OutputExtension, outputExtGroups(st), GroupedComboOptions{
 						Placeholder: ".mp4 / .mkv / .mov",
-						EmptyHint:   st.T("将使用自定义封装扩展名", "Will use custom container extension"),
+						OnSelect: func(val string) {
+							st.OnOutputExtChange(val)
+						},
+						EmptyHint: st.T("将使用自定义封装扩展名", "Will use custom container extension"),
 					})
 				})
 			})
 
-			// Reactive dependent fields (disabled when video/audio codec is copy or none)
+			// Reactive dependent fields with codec-aware compatibility guards
 			ui.Dynamic(func() {
 				vc := strings.ToLower(strings.TrimSpace(st.VideoCodec.Get()))
 				ac := strings.ToLower(strings.TrimSpace(st.AudioCodec.Get()))
 				qm := strings.TrimSpace(st.QualityMode.Get())
 				videoDisabled := vc == "copy" || vc == "none"
-				audioDisabled := ac == "copy" || ac == "none"
+				audioBitrateDisabled := ac == "copy" || ac == "none" || ffmpeg.IsLosslessAudioCodec(ac)
+				spec, hasSpec := ffmpeg.GetVideoCodecSpec(vc)
+				presetDisabled := videoDisabled || (hasSpec && spec.PresetKind == "none")
+
+				presetHint := ""
+				if !videoDisabled && hasSpec && spec.PresetKind == "none" {
+					presetHint = st.T("当前编码器不使用 -preset 参数", "Not used by this encoder")
+				}
+				audioBrHint := ""
+				if ffmpeg.IsLosslessAudioCodec(ac) {
+					audioBrHint = st.T("无损音频编码不使用码率", "Lossless audio ignores bitrate")
+				}
 
 				ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-					// Smart Remux tip banner when re-encoding with no filter/resolution/clip edits
-					if !videoDisabled &&
-						strings.TrimSpace(st.Resolution.Get()) == "" &&
-						strings.TrimSpace(st.Rotate.Get()) == "" &&
-						strings.TrimSpace(st.AspectConvert.Get()) == "" &&
-						strings.TrimSpace(st.Crop.Get()) == "" &&
-						!st.ClipEnabled.Get() {
-						ui.Row().Style(
-							s.Width(s.Fill),
-							s.Align(s.Center),
-							s.Gap(8),
-							s.PaddingX(10),
-							s.PaddingY(7),
-							s.Radius(8),
-							s.Background(colInfoBg),
-						).Children(func() {
-							ui.Text(st.T("仅需更换文件封装格式（如 MKV → MP4）？可跳过耗时重编码，秒级无损完成。", "Only changing container format? Skip slow re-encoding with lossless stream copy.")).Style(s.Grow(1), s.FontSize(11), s.TextColor(colInfoText))
-							ui.Button(st.T("一键无损换封装", "Quick Remux")).OnClick(func() {
-								st.EnableQuickRemux()
-							})
-						})
-					}
-
 					// Row 2: Quality Mode, Quality Value, Speed Preset, Pixel Format
 					ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 						fieldCol(st.T("质量模式", "Quality Mode"), func() {
-							GroupedCombo(st.QualityMode, qualityModeGroups(st), GroupedComboOptions{
+							GroupedCombo(st.QualityMode, qualityModeGroupsForCodec(st, vc), GroupedComboOptions{
 								Placeholder: "crf / cq / qp / q",
 								Disabled:    videoDisabled,
+								OnSelect: func(val string) {
+									st.OnQualityModeChange(val)
+								},
 							})
 						})
 						fieldCol(st.T("质量值 (CRF/CQ)", "Quality Value"), func() {
 							in := ui.TextInput(st.QualityValue).Placeholder("23")
-							if videoDisabled {
+							if videoDisabled || qm == "" {
 								in.Disabled(true)
 							}
 						})
-						fieldCol(st.T("编码速度预设", "Speed Preset"), func() {
-							GroupedCombo(st.SpeedPreset, speedPresetGroups(st), GroupedComboOptions{
-								Placeholder: "medium / slow / p4",
-								Disabled:    videoDisabled,
+						fieldColHint(st.T("编码速度预设", "Speed Preset"), presetHint, func() {
+							GroupedCombo(st.SpeedPreset, speedPresetGroupsForCodec(st, vc), GroupedComboOptions{
+								Placeholder: "medium / p4 / 6",
+								Disabled:    presetDisabled,
 								EmptyHint:   st.T("将使用自定义预设档位", "Will use custom speed preset"),
 							})
 						})
@@ -314,15 +308,18 @@ func renderTranscodeTab(st *AppState) {
 						})
 						fieldCol(st.T("视频码率", "Video Bitrate"), func() {
 							GroupedCombo(st.VideoBitrate, videoBitrateGroups(st), GroupedComboOptions{
-								Placeholder: st.T("留空走 CRF，或如 5M", "Empty for CRF, or 5M"),
+								Placeholder: st.T("留空走恒定质量，或如 5M", "Empty for CRF, or 5M"),
 								Disabled:    videoDisabled,
-								EmptyHint:   st.T("将使用自定义视频码率", "Will use custom video bitrate"),
+								OnSelect: func(val string) {
+									st.OnVideoBitrateChange(val)
+								},
+								EmptyHint: st.T("将使用自定义视频码率", "Will use custom video bitrate"),
 							})
 						})
-						fieldCol(st.T("音频码率", "Audio Bitrate"), func() {
+						fieldColHint(st.T("音频码率", "Audio Bitrate"), audioBrHint, func() {
 							GroupedCombo(st.AudioBitrate, audioBitrateGroups(st), GroupedComboOptions{
 								Placeholder: "192k",
-								Disabled:    audioDisabled,
+								Disabled:    audioBitrateDisabled,
 								EmptyHint:   st.T("将使用自定义音频码率", "Will use custom audio bitrate"),
 							})
 						})
@@ -352,129 +349,232 @@ func renderTranscodeTab(st *AppState) {
 				})
 			})
 		})
-
 	})
 }
 
 func renderToolsTab(st *AppState) {
 	ui.Column().Style(cardStyle()).Children(func() {
-			ui.Text(st.T("效率工具：目标体积反算码率 & 15 秒短片试压", "Utilities: Target Size Calculator & 15s Preview Clip")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
+		ui.Text(st.T("效率工具：目标体积反算码率 & 15 秒短片试压", "Utilities: Target Size Calculator & 15s Preview Clip")).Style(s.FontSize(14), s.FontWeight(s.Semibold))
 
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.End), s.Gap(10)).Children(func() {
-				fieldCol(st.T("目标体积 (MB)", "Target Size (MB)"), func() {
-					ui.TextInput(st.TargetSizeMB).Placeholder("25")
-				})
-				fieldCol(st.T("视频时长 (秒，留空自动取队列首文件)", "Duration (sec, auto from queue)"), func() {
-					ui.TextInput(st.CalcDurationSec).Placeholder(st.T("例如 120", "e.g. 120"))
-				})
-				ui.Button(st.T("计算推荐码率", "Calculate")).OnClick(func() {
-					st.CalculateTargetBitrate()
-				})
-				ui.PrimaryButton(st.T("应用到视频码率", "Apply Bitrate")).OnClick(func() {
-					st.ApplyCalculatedBitrate()
-				})
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.End), s.Gap(10)).Children(func() {
+			fieldCol(st.T("目标体积 (MB)", "Target Size (MB)"), func() {
+				ui.TextInput(st.TargetSizeMB).Placeholder("25")
 			})
-
-			ui.Dynamic(func() {
-				res := st.CalcResultText.Get()
-				if res != "" {
-					ui.Text(res).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(colInfoText))
-				}
+			fieldCol(st.T("视频时长 (秒，留空自动取队列首文件)", "Duration (sec, auto from queue)"), func() {
+				ui.TextInput(st.CalcDurationSec).Placeholder(st.T("例如 120", "e.g. 120"))
 			})
-
-			ui.Divider()
-
-			ui.Dynamic(func() {
-				running := st.PreviewRunning.Get()
-				lastPath := st.PreviewLastPath.Get()
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Text(st.T("短片试压：按当前参数截取前 15 秒快速验证画质与体积。", "Preview Clip: encode the first 15s with current settings to verify quality before full batch.")).Style(s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-					if running {
-						ui.Button(st.T("试压进行中…", "Encoding preview...")).Disabled(true)
-					} else {
-						ui.Button(st.T("选文件试压 15s", "Pick & Preview 15s")).OnClick(func() {
-							st.PickFile(st.T("选择用于 15 秒试压的媒体文件", "Select media file for 15s preview"), func(path string) {
-								st.RunPreviewClip(path)
-							})
-						})
-						ui.PrimaryButton(st.T("用队列首文件试压 15s", "Preview Queue #1 (15s)")).OnClick(func() {
-							st.RunPreviewClip("")
-						})
-					}
-					if lastPath != "" {
-						ui.Button(st.T("打开上次样片", "Open Last")).OnClick(func() {
-							st.OpenOutputFile(lastPath)
-						})
-					}
-				})
+			ui.Button(st.T("计算推荐码率", "Calculate")).OnClick(func() {
+				st.CalculateTargetBitrate()
+			})
+			ui.PrimaryButton(st.T("应用到视频码率", "Apply Bitrate")).OnClick(func() {
+				st.ApplyCalculatedBitrate()
 			})
 		})
+
+		ui.Dynamic(func() {
+			res := st.CalcResultText.Get()
+			if res != "" {
+				ui.Text(res).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(colInfoText))
+			}
+		})
+
+		ui.Divider()
+
+		ui.Dynamic(func() {
+			running := st.PreviewRunning.Get()
+			lastPath := st.PreviewLastPath.Get()
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(st.T("短片试压：按当前参数截取前 15 秒快速验证画质与体积。", "Preview Clip: encode the first 15s with current settings to verify quality before full batch.")).Style(s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				if running {
+					ui.Button(st.T("试压进行中…", "Encoding preview...")).Disabled(true)
+				} else {
+					ui.Button(st.T("选文件试压 15s", "Pick & Preview 15s")).OnClick(func() {
+						st.PickFile(st.T("选择用于 15 秒试压的媒体文件", "Select media file for 15s preview"), func(path string) {
+							st.RunPreviewClip(path)
+						})
+					})
+					ui.PrimaryButton(st.T("用队列首文件试压 15s", "Preview Queue #1 (15s)")).OnClick(func() {
+						st.RunPreviewClip("")
+					})
+				}
+				if lastPath != "" {
+					ui.Button(st.T("打开上次样片", "Open Last")).OnClick(func() {
+						st.OpenOutputFile(lastPath)
+					})
+				}
+			})
+		})
+	})
 }
 
 func renderFiltersTab(st *AppState) {
 	ui.Column().Style(cardStyle()).Children(func() {
 		ui.Text(st.T("画面滤镜、横竖屏转换与音频处理", "Video Filters, Aspect Convert & Audio")).Style(s.FontSize(15), s.FontWeight(s.Semibold))
+		ui.Text(st.T("滤镜执行顺序：裁剪 → 缩放 → 旋转 → 变速 → 水印；横竖屏转换与旋转/裁剪/水印互斥。", "Filter order: Crop → Scale → Rotate → Speed → Watermark. Aspect Convert is mutually exclusive with Rotate/Crop/Watermark.")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 
-		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-			fieldCol(st.T("旋转 (与横竖屏互斥)", "Rotate"), func() {
-				ui.Select(st.Rotate, []string{"", "transpose=1", "transpose=2", "transpose=3"})
-			})
-			fieldCol(st.T("横竖屏转换 (6模式)", "Aspect Convert"), func() {
-				ui.Select(st.AspectConvert, []string{"", "H2V-I", "H2V-T", "H2V-B", "V2H-I", "V2H-T", "V2H-B"})
-			})
-			fieldCol(st.T("目标画幅 (如 1080x1920)", "Target Resolution"), func() {
-				GroupedCombo(st.TargetResolution, resolutionGroups(st), GroupedComboOptions{
-					Placeholder: "1080x1920",
+		ui.Dynamic(func() {
+			vc := strings.ToLower(strings.TrimSpace(st.VideoCodec.Get()))
+			ac := strings.ToLower(strings.TrimSpace(st.AudioCodec.Get()))
+			aspect := strings.TrimSpace(st.AspectConvert.Get())
+			rot := strings.TrimSpace(st.Rotate.Get())
+			crop := strings.TrimSpace(st.Crop.Get())
+			wm := strings.TrimSpace(st.WatermarkPath.Get())
+			loudnormOn := st.AudioNormalize.Get()
+
+			videoCopyOrNone := vc == "copy" || vc == "none"
+			audioCopyOrNone := ac == "copy" || ac == "none"
+			hasAspect := aspect != ""
+			hasBasicVideoFilters := rot != "" || crop != "" || wm != ""
+			needBgImg := aspect == "H2V-I" || aspect == "V2H-I"
+
+			rotateHint := st.T("顺/逆时针旋转画面，适合修正横竖拍方向", "Rotate frame CW/CCW")
+			if hasAspect {
+				rotateHint = st.T("已启用横竖屏转换，旋转已自动禁用", "Disabled while Aspect Convert is active")
+			}
+			aspectHint := st.T("16:9 与 9:16 互转（支持黑边/模糊/背景图）", "Convert 16:9 ↔ 9:16 (black/blur/image)")
+			if hasBasicVideoFilters {
+				aspectHint = st.T("已设置旋转/裁剪/水印，横竖屏转换已禁用", "Disabled while Rotate/Crop/Watermark is set")
+			}
+			cropHint := st.T("格式 宽:高:左X:上Y，如 1920:1080:0:0", "W:H:X:Y pixels, e.g. 1920:1080:0:0")
+			if hasAspect {
+				cropHint = st.T("与横竖屏转换互斥，已禁用", "Disabled while Aspect Convert is active")
+			}
+			volHint := st.T("1.0 为原音量，1.5 放大 50%，0.5 减半", "1.0 = original, 1.5 = +50%")
+			if audioCopyOrNone {
+				volHint = st.T("音频为 copy/none 时音量滤镜不生效", "Disabled when audio is copy/none")
+			} else if loudnormOn {
+				volHint = st.T("已启用响度归一化，音量倍率自动禁用", "Disabled when loudnorm is enabled")
+			}
+
+			ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+				// Alert if video codec is copy/none so user knows video filters require re-encoding
+				if videoCopyOrNone {
+					ui.Row().Style(
+						s.Width(s.Fill),
+						s.Align(s.Center),
+						s.Gap(8),
+						s.PaddingX(10),
+						s.PaddingY(7),
+						s.Radius(8),
+						s.Background(colWarnBg),
+					).Children(func() {
+						ui.Text(st.T("当前视频编码器为 copy 或 none，画面滤镜与画幅转换不会生效（滤镜需要重新编码）。", "Video codec is copy/none; video filters require re-encoding to take effect.")).Style(s.Grow(1), s.FontSize(11), s.TextColor(colWarnText))
+						ui.Button(st.T("切换为 libx264", "Switch to libx264")).OnClick(func() {
+							st.VideoCodec.Set("libx264")
+							st.OnVideoCodecChange("libx264")
+						})
+					})
+				}
+
+				// Row 1: Rotate, Aspect Convert, Target Resolution, Crop
+				ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+					fieldColHint(st.T("画面旋转", "Rotate"), rotateHint, func() {
+						GroupedCombo(st.Rotate, rotateGroups(st), GroupedComboOptions{
+							Placeholder: st.T("不旋转", "None"),
+							Disabled:    videoCopyOrNone || hasAspect,
+							OnSelect: func(val string) {
+								st.OnRotateChange(val)
+							},
+						})
+					})
+					fieldColHint(st.T("横竖屏转换 (6模式)", "Aspect Convert"), aspectHint, func() {
+						GroupedCombo(st.AspectConvert, aspectConvertGroups(st), GroupedComboOptions{
+							Placeholder: st.T("不转换（如 H2V-T 模糊背景）", "None (e.g. H2V-T blur)"),
+							Disabled:    videoCopyOrNone || hasBasicVideoFilters,
+							OnSelect: func(val string) {
+								st.OnAspectConvertChange(val)
+							},
+						})
+					})
+					fieldColHint(st.T("目标画幅 (横竖屏转换用)", "Target Canvas"), st.T("横转竖常用 1080x1920，竖转横常用 1920x1080", "1080x1920 for H2V, 1920x1080 for V2H"), func() {
+						GroupedCombo(st.TargetResolution, resolutionGroups(st), GroupedComboOptions{
+							Placeholder: "1080x1920",
+							Disabled:    videoCopyOrNone || !hasAspect,
+						})
+					})
+					fieldColHint(st.T("画面裁剪 (Crop)", "Crop"), cropHint, func() {
+						in := ui.TextInput(st.Crop).Placeholder("1920:1080:0:0")
+						if videoCopyOrNone || hasAspect {
+							in.Disabled(true)
+						}
+					})
 				})
-			})
-			fieldCol(st.T("裁剪 (W:H:X:Y)", "Crop"), func() {
-				ui.TextInput(st.Crop).Placeholder("1920:1080:0:0")
-			})
-		})
 
-		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-			fieldCol(st.T("背景图 (H2V-I / V2H-I)", "Background Image"), func() {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-					ui.TextInput(st.BgImagePath).Style(s.Grow(1))
-					ui.Button(st.T("浏览", "Browse")).OnClick(func() {
-						st.PickFile(st.T("选择背景图片", "Select Background Image"), func(path string) {
-							st.BgImagePath.Set(path)
+				// Row 2: Background Image, Watermark Image, Watermark Pos, Margin
+				ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+					bgHint := st.T("仅 H2V-I / V2H-I 背景图模式需要", "Required only for H2V-I / V2H-I")
+					fieldColHint(st.T("自定义背景图", "Background Image"), bgHint, func() {
+						ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+							in := ui.TextInput(st.BgImagePath).Style(s.Grow(1))
+							btn := ui.Button(st.T("浏览", "Browse")).OnClick(func() {
+								st.PickFile(st.T("选择背景图片", "Select Background Image"), func(path string) {
+									st.BgImagePath.Set(path)
+								})
+							})
+							if videoCopyOrNone || !needBgImg {
+								in.Disabled(true)
+								btn.Disabled(true)
+							}
+						})
+					})
+					wmHint := st.T("支持透明 PNG / JPG 角标，与横竖屏转换互斥", "PNG/JPG overlay; mutually exclusive with Aspect Convert")
+					fieldColHint(st.T("水印图片", "Watermark Image"), wmHint, func() {
+						ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+							in := ui.TextInput(st.WatermarkPath).Style(s.Grow(1))
+							btn := ui.Button(st.T("浏览", "Browse")).OnClick(func() {
+								st.PickFile(st.T("选择水印图片", "Select Watermark Image"), func(path string) {
+									st.WatermarkPath.Set(path)
+								})
+							})
+							if videoCopyOrNone || hasAspect {
+								in.Disabled(true)
+								btn.Disabled(true)
+							}
+						})
+					})
+					fieldColHint(st.T("水印位置", "Watermark Pos"), st.T("水印贴边停靠的四角位置", "Corner anchor position"), func() {
+						GroupedCombo(st.WatermarkPosition, watermarkPosGroups(st), GroupedComboOptions{
+							Placeholder: "bottom-right",
+							Disabled:    videoCopyOrNone || hasAspect,
+						})
+					})
+					fieldColHint(st.T("水印边距 (px)", "Margin (px)"), st.T("水印距画面边缘的像素间距", "Padding from frame edges"), func() {
+						in := ui.TextInput(st.WatermarkMargin)
+						if videoCopyOrNone || hasAspect {
+							in.Disabled(true)
+						}
+					})
+				})
+
+				ui.Divider()
+
+				// Row 3: Speed, Volume, Loudnorm, Target LUFS
+				ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+					fieldColHint(st.T("倍速播放 (Speed)", "Playback Speed"), st.T("0.25–4.0 同步变速音视频（0.5–2.0 最稳定）", "0.25–4.0 sync A/V speed (0.5–2.0 safest)"), func() {
+						GroupedCombo(st.Speed, speedGroups(st), GroupedComboOptions{
+							Placeholder: st.T("原速，或如 1.25", "1.0 or e.g. 1.25"),
+							Disabled:    videoCopyOrNone,
+						})
+					})
+					fieldColHint(st.T("音量倍率 (Volume)", "Volume Multiplier"), volHint, func() {
+						GroupedCombo(st.Volume, volumeGroups(st), GroupedComboOptions{
+							Placeholder: st.T("原音量，或如 1.5", "1.0 or e.g. 1.5"),
+							Disabled:    audioCopyOrNone || loudnormOn,
+						})
+					})
+					fieldColHint(st.T("响度归一化 (EBU R128)", "Loudnorm"), st.T("自动拉齐整体音量，开启后替代音量倍率", "Auto-levels loudness; overrides Volume"), func() {
+						sw := ui.Switch(st.AudioNormalize, st.T("启用 loudnorm", "Enable loudnorm"))
+						if audioCopyOrNone {
+							sw.Disabled(true)
+						}
+					})
+					fieldColHint(st.T("目标响度 (LUFS)", "Target LUFS"), st.T("数值越接近 0 越响（-14 流媒体 / -16 通用）", "Closer to 0 = louder (-14 web / -16 general)"), func() {
+						GroupedCombo(st.TargetLoudness, loudnessGroups(st), GroupedComboOptions{
+							Placeholder: "-16",
+							Disabled:    audioCopyOrNone || !loudnormOn,
 						})
 					})
 				})
-			})
-			fieldCol(st.T("水印图片", "Watermark Image"), func() {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-					ui.TextInput(st.WatermarkPath).Style(s.Grow(1))
-					ui.Button(st.T("浏览", "Browse")).OnClick(func() {
-						st.PickFile(st.T("选择水印图片", "Select Watermark Image"), func(path string) {
-							st.WatermarkPath.Set(path)
-						})
-					})
-				})
-			})
-			fieldCol(st.T("水印位置", "Watermark Pos"), func() {
-				ui.Select(st.WatermarkPosition, []string{"top-left", "top-right", "bottom-left", "bottom-right"})
-			})
-			fieldCol(st.T("水印边距 (px)", "Margin"), func() {
-				ui.TextInput(st.WatermarkMargin)
-			})
-		})
-
-		ui.Divider()
-
-		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-			fieldCol(st.T("倍速 (0.25–4.0)", "Speed"), func() {
-				ui.TextInput(st.Speed).Placeholder("1.0")
-			})
-			fieldCol(st.T("音量倍率 (如 1.5)", "Volume"), func() {
-				ui.TextInput(st.Volume).Placeholder("1.0")
-			})
-			fieldCol(st.T("响度归一化 (EBU R128)", "Loudnorm"), func() {
-				ui.Switch(st.AudioNormalize, st.T("启用 loudnorm", "Enable loudnorm"))
-			})
-			fieldCol(st.T("目标响度 (LUFS)", "Target LUFS"), func() {
-				ui.TextInput(st.TargetLoudness)
 			})
 		})
 	})
@@ -486,16 +586,16 @@ func renderClipTab(st *AppState) {
 		ui.Switch(st.ClipEnabled, st.T("启用视频裁剪", "Enable Clipping"))
 
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-			fieldCol(st.T("裁剪模式", "Clip Mode"), func() {
+			fieldColHint(st.T("裁剪模式", "Clip Mode"), st.T("cut: 按起止时间截取；extract: 去除片头与片尾时长", "cut: start→end range; extract: trim head & tail"), func() {
 				ui.Select(st.ClipMode, []string{"cut", "extract"})
 			})
-			fieldCol(st.T("起始时间 (H:mm:ss.fff)", "Start Time"), func() {
+			fieldColHint(st.T("起始时间", "Start Time"), st.T("格式 H:mm:ss.fff，如 0:00:05.000", "Format H:mm:ss.fff"), func() {
 				ui.TextInput(st.ClipStart).Placeholder("0:00:05.000")
 			})
-			fieldCol(st.T("结束时间 / 去片尾时长", "End Time / Tail"), func() {
+			fieldColHint(st.T("结束时间 / 去片尾时长", "End Time / Tail"), st.T("cut 模式填结束点，extract 模式填尾部裁掉时长", "End timestamp for cut, tail duration for extract"), func() {
 				ui.TextInput(st.ClipEnd).Placeholder("0:01:30.000")
 			})
-			fieldCol(st.T("无损拷贝", "Lossless"), func() {
+			fieldColHint(st.T("无损拷贝", "Lossless Copy"), st.T("开启后使用 -c copy 极速裁剪（按关键帧对齐）", "Fast stream copy cut without re-encoding"), func() {
 				ui.Switch(st.ClipUseCopy, st.T("使用 -c copy", "Use -c copy"))
 			})
 		})
@@ -503,8 +603,15 @@ func renderClipTab(st *AppState) {
 }
 
 func fieldCol(label string, control func()) {
-	ui.Column().Style(s.Grow(1), s.Gap(5)).Children(func() {
+	fieldColHint(label, "", control)
+}
+
+func fieldColHint(label, hint string, control func()) {
+	ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
 		ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
 		control()
+		if hint != "" {
+			ui.Text(hint).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted))
+		}
 	})
 }

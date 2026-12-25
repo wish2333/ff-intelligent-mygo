@@ -179,8 +179,8 @@ func TestP0P1P2UXFeatures(t *testing.T) {
 		st.OnVideoCodecChange("libx265")
 	})
 	tt.Frame()
-	if st.QualityMode.Get() != "crf" || st.QualityValue.Get() != "26" {
-		t.Fatalf("expected libx265 auto-quality crf/26, got %s/%s", st.QualityMode.Get(), st.QualityValue.Get())
+	if st.QualityMode.Get() != "crf" || st.QualityValue.Get() != "24" {
+		t.Fatalf("expected libx265 auto-quality crf/24, got %s/%s", st.QualityMode.Get(), st.QualityValue.Get())
 	}
 
 	st.PostUI(func() {

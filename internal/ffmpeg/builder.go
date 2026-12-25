@@ -135,6 +135,9 @@ func ValidateConfigDetailed(cfg model.TaskConfig, ctx ValidationContext) Validat
 	if tc.AudioBitrate != "" && !bitrateRe.MatchString(tc.AudioBitrate) {
 		addErr("audio_bitrate", fmt.Sprintf("Invalid audio bitrate format: %s", tc.AudioBitrate))
 	}
+	if tc.AudioBitrate != "" && IsLosslessAudioCodec(tc.AudioCodec) {
+		addWarn("audio_bitrate", fmt.Sprintf("无损音频编码 %s 不使用音频码率，将自动忽略 -b:a", tc.AudioCodec))
+	}
 	if tc.Framerate != "" && strings.EqualFold(tc.VideoCodec, "copy") {
 		addWarn("framerate", "Framerate is ignored when video codec is copy")
 	}
@@ -149,11 +152,34 @@ func ValidateConfigDetailed(cfg model.TaskConfig, ctx ValidationContext) Validat
 			if tc.QualityValue < 0 || tc.QualityValue > maxQ {
 				addWarn("quality_mode", fmt.Sprintf("Quality value out of range (0-%d): %d", maxQ, tc.QualityValue))
 			}
+			if spec, ok := GetVideoCodecSpec(tc.VideoCodec); ok && !supportsQualityMode(spec, tc.QualityMode) {
+				addErr("quality_mode", fmt.Sprintf("%s 不支持 %s 模式，请改用 %s", tc.VideoCodec, tc.QualityMode, strings.Join(spec.SupportedQualityModes, "/")))
+			}
 		}
+	}
+	if tc.QualityMode != "" && tc.VideoBitrate != "" && tc.VideoBitrate != "0" {
+		addWarn("video_bitrate", "同时设置了恒定质量与视频码率，建议二选一以避免码控冲突")
 	}
 	if tc.Preset != "" {
 		if !identRe.MatchString(tc.Preset) {
 			addErr("preset", fmt.Sprintf("Invalid preset: %s", tc.Preset))
+		} else if spec, ok := GetVideoCodecSpec(tc.VideoCodec); ok {
+			switch spec.PresetKind {
+			case "none":
+				addWarn("preset", fmt.Sprintf("%s 不支持 -preset 参数，生成命令时将自动跳过", tc.VideoCodec))
+			case "nvenc":
+				if !IsValidNVENCPreset(tc.Preset) {
+					addErr("preset", fmt.Sprintf("%s 需使用 NVENC 预设 p1-p7（如 p4），不支持 %s", tc.VideoCodec, tc.Preset))
+				}
+			case "svtav1":
+				if !IsValidSVTAV1Preset(tc.Preset) {
+					addErr("preset", fmt.Sprintf("%s 需使用数字预设 0-13（推荐 6），不支持 %s", tc.VideoCodec, tc.Preset))
+				}
+			default:
+				if !ValidPresets[tc.Preset] {
+					addWarn("preset", fmt.Sprintf("Custom speed preset: %s", tc.Preset))
+				}
+			}
 		} else if !ValidPresets[tc.Preset] {
 			addWarn("preset", fmt.Sprintf("Custom speed preset: %s", tc.Preset))
 		}
@@ -173,6 +199,31 @@ func ValidateConfigDetailed(cfg model.TaskConfig, ctx ValidationContext) Validat
 	}
 	if tc.Resolution != "" && !resolutionRe.MatchString(tc.Resolution) {
 		addErr("resolution", fmt.Sprintf("Invalid resolution format (expected WxH): %s", tc.Resolution))
+	}
+
+	// Container vs codec compatibility checks
+	extLower := strings.ToLower(strings.TrimSpace(tc.OutputExtension))
+	vcLower := strings.ToLower(strings.TrimSpace(tc.VideoCodec))
+	acLower := strings.ToLower(strings.TrimSpace(tc.AudioCodec))
+	switch {
+	case extLower == ".webm":
+		if vcLower != "" && vcLower != "copy" && vcLower != "none" && !strings.Contains(vcLower, "vp") && !strings.Contains(vcLower, "av1") {
+			addErr("output_extension", fmt.Sprintf(".webm 封装仅支持 VP8/VP9/AV1 视频编码，不支持 %s", tc.VideoCodec))
+		}
+		if acLower != "" && acLower != "copy" && acLower != "none" && !strings.Contains(acLower, "opus") && !strings.Contains(acLower, "vorbis") {
+			addErr("output_extension", fmt.Sprintf(".webm 封装仅支持 Opus/Vorbis 音频编码，不支持 %s", tc.AudioCodec))
+		}
+	case extLower == ".gif":
+		if vcLower != "" && vcLower != "gif" && vcLower != "none" {
+			addErr("output_extension", fmt.Sprintf(".gif 封装不支持视频编码器 %s，请留空由 FFmpeg 自动处理", tc.VideoCodec))
+		}
+		if acLower != "" && acLower != "none" {
+			addWarn("audio_codec", ".gif 不支持音轨，建议将音频编码器设为 none")
+		}
+	case IsAudioOnlyExtension(extLower):
+		if vcLower != "" && vcLower != "none" {
+			addWarn("video_codec", fmt.Sprintf("%s 为纯音频格式，建议将视频编码器设为 none (-vn)", tc.OutputExtension))
+		}
 	}
 
 	// Filter validations
@@ -440,7 +491,7 @@ func buildTranscodeArgs(tc model.TranscodeConfig) []string {
 			args = append(args, "-c:a", tc.AudioCodec)
 		}
 	}
-	if tc.AudioBitrate != "" && acodec != "copy" && acodec != "none" {
+	if tc.AudioBitrate != "" && acodec != "copy" && acodec != "none" && !IsLosslessAudioCodec(acodec) {
 		args = append(args, "-b:a", tc.AudioBitrate)
 	}
 	if tc.Framerate != "" && vcodec != "copy" && vcodec != "none" {
@@ -452,9 +503,15 @@ func buildTranscodeArgs(tc model.TranscodeConfig) []string {
 			flagName = "-" + tc.QualityMode
 		}
 		args = append(args, flagName, strconv.Itoa(tc.QualityValue))
+		// libvpx-vp9 requires -b:v 0 for true CRF mode, otherwise FFmpeg caps bitrate at 200kbps.
+		if vcodec == "libvpx-vp9" && tc.QualityMode == "crf" && tc.VideoBitrate == "" {
+			args = append(args, "-b:v", "0")
+		}
 	}
 	if tc.Preset != "" && vcodec != "copy" && vcodec != "none" {
-		args = append(args, "-preset", tc.Preset)
+		if spec, ok := GetVideoCodecSpec(vcodec); !ok || spec.PresetKind != "none" {
+			args = append(args, "-preset", tc.Preset)
+		}
 	}
 	if tc.PixelFormat != "" && vcodec != "copy" && vcodec != "none" {
 		args = append(args, "-pix_fmt", tc.PixelFormat)
