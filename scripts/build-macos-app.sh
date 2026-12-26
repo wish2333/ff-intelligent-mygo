@@ -7,7 +7,7 @@ cd "$ROOT_DIR"
 APP_NAME="FF Intelligent"
 BIN_NAME="ff-intelligent"
 BUNDLE_ID="com.ffintelligent.app"
-VERSION="${APP_VERSION:-0.2.0-alpha}"
+VERSION="${APP_VERSION:-1.0.0}"
 ARCH="${GOARCH:-$(uname -m)}"
 if [[ "$ARCH" == "x86_64" ]]; then
   ARCH="amd64"

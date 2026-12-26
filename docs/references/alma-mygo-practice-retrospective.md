@@ -21,21 +21,21 @@
 
 ## 二、分批落地实践（Batch 1 → Batch 3）
 
-### 第一批：高频性能隔离 + 工作台效率 + 工程防线（`bb8ccb3`）
+### 第一批：高频性能隔离 + 工作台效率 + 工程防线
 
 - **单任务进度 Signal 隔离**：`runner.Manager` 拆分 `SetProgressHook` 与 `SetLogHook`，`AppState` 维护 `progressSignals map[string]*ui.Signal[model.TaskProgress]`，进度条刷新零全局重建。
 - **右侧固定命令校验栏**：命令配置页升级为 `ui.Split`，左侧表单与右侧实时 FFmpeg 命令/冲突检查并排可见，支持拖动分隔条与一键收起。
 - **原生通知与全局命令面板**：全应用 7 页迁移至 `ui.ToastViewport`；新增 `Cmd+K / Ctrl+K` 命令面板（切页、套预设、开/停队列、切主题与语言）。
 - **事故复盘库**：建立 `postmortem/001`–`004` 并在 `AGENTS.md` 中强制关联。
 
-### 第二批：大队列扩展性 + 搜索高亮 + 诊断 + macOS 原生质感（`2d27a57`）
+### 第二批：大队列扩展性 + 搜索高亮 + 诊断 + macOS 原生质感
 
 - **虚拟滚动与子集安全拖拽重排**：任务队列与多视频合并列表升级为 `ui.List` + `.Reorder`；`queue.ReorderByIDs` 仅重排当前筛选可见子集，不破坏被隐藏任务的槽位。
 - **全文可搜索日志与 `ffprobe` JSON**：日志抽屉与原始 JSON 视口接入 `ui.FindBar` + `ui.TextHighlight` + `Cmd+F`。
 - **运行时诊断卡片**：实时展示 `HeapAlloc / Sys / Goroutines / GC`，支持一键导出 Heap `.pprof` 与 Goroutine `.txt` 并在 Finder 定位。
 - **macOS 沉浸式窗口**：启用 `TitleBarHiddenInset` + `VibrancySidebar` + `.DragWindow()`，非毛玻璃平台和无头测试自动降级为纯色背景。
 
-### 第三批：原生 GPU 视频预览、浮窗交互与单任务独立配置（`de85c75` / `9195065`）
+### 第三批：原生 GPU 视频预览、浮窗交互与单任务独立配置
 
 - 接入 `github.com/egoist/mygo/ui/video`（macOS AVFoundation / Windows Media Foundation，零 CGO）与 `ui.RangeSlider` 双柄裁剪条，遇到原生解码器不支持的封装时自动回退至 `ffprobe` 时长探测。
 - 播放器拆分为独立 `ui.Dialog` 浮窗与裁剪页默认折叠的内联工作台；控制栏改用 `ui.Button(func() string)` 原地更新，消除 250ms 播放头 tick 销毁按钮导致的点击偶发失灵（见 `postmortem/006`）。

@@ -17,7 +17,7 @@ import (
 	"ff-intelligent-mygo/internal/runner"
 )
 
-const AppVersion = "0.2.0-alpha"
+const AppVersion = "1.0.0"
 
 // Exit codes contract for AI Agents and scripts.
 const (
